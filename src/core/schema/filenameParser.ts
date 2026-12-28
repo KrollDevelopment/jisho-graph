@@ -271,6 +271,17 @@ export function inferInitialStatus(
 }
 
 /**
+ * Strip characters forbidden in Obsidian / cross-platform filenames.
+ */
+export function sanitizeFilenameSegment(raw: string): string {
+  return raw
+    .replace(/[/\\:*?"<>|#^[\]]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\.+$/g, "")
+    .trim();
+}
+
+/**
  * Build a convention-compliant filename for a vocab or kanji note.
  */
 export function formatConventionFilename(opts: {
@@ -280,12 +291,14 @@ export function formatConventionFilename(opts: {
   romaji?: string;
   kanaOnly?: boolean;
 }): string {
-  const jp = opts.jp.trim();
+  const jp = sanitizeFilenameSegment(opts.jp) || "note";
   if (opts.type === "kanji" || opts.type === "radical") {
     return `${jp}.md`;
   }
-  const kana = (opts.kana ?? "").trim();
-  const romaji = (opts.romaji ?? (kana ? kanaToRomajiSafe(kana) : "")).trim().toLowerCase();
+  const kana = sanitizeFilenameSegment(opts.kana ?? "");
+  const romaji = sanitizeFilenameSegment(
+    opts.romaji ?? (kana ? kanaToRomajiSafe(kana) : ""),
+  ).toLowerCase();
 
   if (!romaji) {
     return `${jp}.md`;

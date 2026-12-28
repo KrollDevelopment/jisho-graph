@@ -110,6 +110,16 @@ describe("filenameParser & jg_* frontmatter schema", () => {
         kanaOnly: true,
       }),
     ).toBe("naze - なぜ - 何故.md");
+
+    // Sanitize forbidden OS/Obsidian filename characters
+    expect(
+      formatConventionFilename({
+        type: "vocab",
+        jp: "何/誰?:*",
+        kana: "なに",
+        romaji: "nani?",
+      }),
+    ).toBe("nani - 何 誰.md");
   });
 
   it("serializes flat jg_rec_* and jg_prod_* keys without legacy fields", () => {
@@ -134,8 +144,24 @@ describe("filenameParser & jg_* frontmatter schema", () => {
       jg_prod_difficulty: 5.13,
       jg_prod_reps: 4,
       jg_prod_lapses: 1,
+      jg_prod_step: undefined,
       jg_prod_last_result: "good",
     });
     expect("last_reviewed_date" in serialized).toBe(false);
+
+    // During learning state, jg_*_step is persisted
+    const learningSerialized = serializeSrsTrack("rec", {
+      state: "learning",
+      due: "2026-12-27T18:10:00Z",
+      last: "2026-12-27",
+      interval: 0,
+      stability: 2.3,
+      difficulty: 4.5,
+      reps: 1,
+      lapses: 0,
+      learningStep: 1,
+      lastResult: "good",
+    });
+    expect(learningSerialized.jg_rec_step).toBe(1);
   });
 });

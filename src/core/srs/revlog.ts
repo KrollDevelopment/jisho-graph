@@ -52,13 +52,14 @@ export function computeStudyStats(
   let passed30d = 0;
 
   for (const e of entries) {
-    const day = e.ts.slice(0, 10);
+    const tsDate = new Date(e.ts);
+    const day = Number.isNaN(tsDate.getTime()) ? e.ts.slice(0, 10) : formatIsoDate(tsDate);
     const bucket = byDay.get(day) ?? { rec: 0, prod: 0 };
     if (e.direction === "rec") bucket.rec++;
     else bucket.prod++;
     byDay.set(day, bucket);
 
-    const tsMs = Date.parse(e.ts);
+    const tsMs = tsDate.getTime();
     if (
       !Number.isNaN(tsMs) &&
       tsMs >= cutoff30d &&
@@ -72,21 +73,20 @@ export function computeStudyStats(
 
   const todayBucket = byDay.get(todayStr) ?? { rec: 0, prod: 0 };
 
-  // Compute current consecutive streak ending today (or yesterday if no review yet today)
+  // Compute current consecutive streak ending today (or yesterday if no review yet today) in local calendar days
   let streakDays = 0;
-  const cursor = new Date(`${todayStr}T00:00:00Z`);
+  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if (!byDay.has(todayStr)) {
-    cursor.setUTCDate(cursor.getUTCDate() - 1);
+    cursor.setDate(cursor.getDate() - 1);
   }
   while (byDay.has(formatIsoDate(cursor))) {
     streakDays++;
-    cursor.setUTCDate(cursor.getUTCDate() - 1);
+    cursor.setDate(cursor.getDate() - 1);
   }
 
   const dailyHistory: DailyReviewCount[] = [];
   for (let i = historyDays - 1; i >= 0; i--) {
-    const d = new Date(`${todayStr}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - i);
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
     const key = formatIsoDate(d);
     const bucket = byDay.get(key) ?? { rec: 0, prod: 0 };
     dailyHistory.push({

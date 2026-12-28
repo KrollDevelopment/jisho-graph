@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS } from "../src/core/types";
 import { buildJishoNote } from "../src/core/schema/frontmatter";
 import { VaultIndex } from "../src/core/index/vaultIndex";
 import { runVaultLint } from "../src/core/linter/lintEngine";
+import { buildBatchFixPlan } from "../src/core/linter/batchPlanner";
 
 describe("Vault Linter (frontmatter, naming, and graph rules)", () => {
   it("flags real vault anomalies with deterministic auto-fixes", () => {
@@ -104,5 +105,35 @@ describe("Vault Linter (frontmatter, naming, and graph rules)", () => {
     if (missingKanji?.fix?.kind === "append_body") {
       expect(missingKanji.fix.text).toContain("[[Japanese/Vocabulary/Kanji/生|生]]");
     }
+  });
+
+  it("orders frontmatter and append fixes before renames and coalesces multi-rename notes", () => {
+    const notes = [
+      buildJishoNote(
+        {
+          path: "Japanese/Vocabulary/Adjectives/ureshii  - うれしい - 嬉しい.md.md",
+          relPath: "Vocabulary/Adjectives/ureshii  - うれしい - 嬉しい.md.md",
+          filename: "ureshii  - うれしい - 嬉しい.md.md",
+          folder: "Vocabulary/Adjectives",
+          frontmatter: null,
+          bodyText: "happy, glad",
+          tags: [],
+          outgoingLinks: [],
+        },
+        DEFAULT_SETTINGS,
+      ),
+    ];
+    const index = new VaultIndex();
+    index.rebuild(notes);
+
+    const report = runVaultLint(index, DEFAULT_SETTINGS);
+    const plan = buildBatchFixPlan(report.issues);
+
+    expect(plan.frontmatterOps).toHaveLength(1);
+    expect(plan.renameOps).toHaveLength(1);
+    // Coalesced rename strips BOTH .md.md AND double whitespace in one atomic rename
+    expect(plan.renameOps[0]!.newPath).toBe(
+      "Japanese/Vocabulary/Adjectives/ureshii - うれしい - 嬉しい.md",
+    );
   });
 });

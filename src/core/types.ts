@@ -32,6 +32,7 @@ export interface SrsTrack {
   difficulty: number;
   reps: number;
   lapses: number;
+  learningStep?: number;
   lastResult?: SrsResultName;
 }
 

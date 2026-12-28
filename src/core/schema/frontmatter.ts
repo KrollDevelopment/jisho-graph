@@ -105,6 +105,7 @@ export function parseSrsTrack(
   const difficulty = asNumber(fm[`${prefix}difficulty`]);
   const reps = asNumber(fm[`${prefix}reps`]);
   const lapses = asNumber(fm[`${prefix}lapses`]);
+  const learningStep = asNumber(fm[`${prefix}step`]);
   const rawResult = asString(fm[`${prefix}last_result`]);
 
   // If none of the track fields exist, this track hasn't entered SRS yet
@@ -136,6 +137,7 @@ export function parseSrsTrack(
     difficulty: difficulty ?? 0,
     reps: reps ?? 0,
     lapses: lapses ?? 0,
+    learningStep,
     lastResult,
   };
 }
@@ -153,6 +155,11 @@ export function serializeSrsTrack(
     [`${prefix}difficulty`]: round2(track.difficulty),
     [`${prefix}reps`]: track.reps,
     [`${prefix}lapses`]: track.lapses,
+    // Keep step persisted only during active (re)learning; delete once graduated
+    [`${prefix}step`]:
+      track.state === "learning" || track.state === "relearning"
+        ? (track.learningStep ?? 0)
+        : undefined,
   };
   if (track.last) {
     out[`${prefix}last`] = track.last;

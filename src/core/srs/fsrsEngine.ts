@@ -65,12 +65,19 @@ function clampRetention(val: number): number {
   return Math.min(0.99, Math.max(0.7, val));
 }
 
+/**
+ * Format a Date as a LOCAL calendar ISO date (YYYY-MM-DD) so evening reviews
+ * never roll over prematurely to tomorrow in non-UTC timezones.
+ */
 export function formatIsoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 function formatDueString(due: Date, scheduledDays: number): string {
-  // Use clean YYYY-MM-DD for day-level intervals; keep full ISO for intraday learning steps
+  // Use clean local YYYY-MM-DD for day-level intervals; keep full ISO for intraday learning steps
   if (scheduledDays >= 1) {
     return formatIsoDate(due);
   }
@@ -78,9 +85,13 @@ function formatDueString(due: Date, scheduledDays: number): string {
 }
 
 export function parseDueDate(dueStr: string): Date {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(dueStr)) {
-    // Treat date-only due strings as start-of-day UTC so they become due on that date
-    return new Date(`${dueStr}T00:00:00Z`);
+  const dateOnly = dueStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnly) {
+    // Parse date-only due strings at LOCAL midnight so they become due on that local calendar day
+    const y = Number(dateOnly[1]);
+    const m = Number(dateOnly[2]);
+    const d = Number(dateOnly[3]);
+    return new Date(y, m - 1, d, 0, 0, 0, 0);
   }
   const parsed = new Date(dueStr);
   return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
@@ -113,7 +124,7 @@ export function trackToFsrsCard(
     difficulty: track.difficulty,
     elapsed_days: elapsedDays,
     scheduled_days: track.interval,
-    learning_steps: 0,
+    learning_steps: track.learningStep ?? 0,
     reps: track.reps,
     lapses: track.lapses,
     state: NAME_TO_STATE[track.state] ?? State.New,
@@ -126,8 +137,9 @@ export function fsrsCardToTrack(
   lastResult: SrsResultName,
   now: Date,
 ): SrsTrack {
+  const state = STATE_TO_NAME[card.state] ?? "learning";
   return {
-    state: STATE_TO_NAME[card.state] ?? "learning",
+    state,
     due: formatDueString(card.due, card.scheduled_days),
     last: formatIsoDate(now),
     interval: round2(card.scheduled_days),
@@ -135,6 +147,8 @@ export function fsrsCardToTrack(
     difficulty: round2(card.difficulty),
     reps: card.reps,
     lapses: card.lapses,
+    learningStep:
+      state === "learning" || state === "relearning" ? card.learning_steps : undefined,
     lastResult,
   };
 }

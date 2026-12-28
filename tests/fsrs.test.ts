@@ -3,6 +3,8 @@ import { DEFAULT_SETTINGS, type JishoNote } from "../src/core/types";
 import { buildJishoNote } from "../src/core/schema/frontmatter";
 import {
   applyConversationReview,
+  formatIsoDate,
+  isTrackDue,
   previewRatings,
   reviewTrack,
 } from "../src/core/srs/fsrsEngine";
@@ -30,7 +32,40 @@ function makeVocabNote(
 }
 
 describe("Dual-direction FSRS engine & study queue", () => {
-  const fixedNow = new Date("2026-12-27T12:00:00Z");
+  const fixedNow = new Date(2026, 11, 27, 12, 0, 0);
+
+  it("persists learning_steps so multi-step learning cards graduate cleanly into review", () => {
+    const step1 = reviewTrack(undefined, "good", DEFAULT_SETTINGS.srs, fixedNow);
+    expect(step1.track.state).toBe("learning");
+    expect(step1.track.learningStep).toBe(1);
+
+    // Second Good review 15 minutes later should graduate from learning -> review!
+    const fifteenMinLater = new Date(fixedNow.getTime() + 15 * 60_000);
+    const step2 = reviewTrack(step1.track, "good", DEFAULT_SETTINGS.srs, fifteenMinLater);
+    expect(step2.track.state).toBe("review");
+    expect(step2.track.interval).toBeGreaterThanOrEqual(1);
+    expect(step2.track.learningStep).toBeUndefined();
+  });
+
+  it("uses local calendar dates so evening reviews do not roll over to tomorrow UTC", () => {
+    const lateEveningLocal = new Date(2026, 11, 27, 23, 30, 0);
+    expect(formatIsoDate(lateEveningLocal)).toBe("2026-12-27");
+
+    const tomorrowDueTrack = {
+      state: "review" as const,
+      due: "2026-12-28",
+      last: "2026-12-27",
+      interval: 1,
+      stability: 2,
+      difficulty: 5,
+      reps: 1,
+      lapses: 0,
+    };
+    expect(isTrackDue(tomorrowDueTrack, lateEveningLocal)).toBe(false);
+
+    const nextMorningLocal = new Date(2026, 11, 28, 0, 5, 0);
+    expect(isTrackDue(tomorrowDueTrack, nextMorningLocal)).toBe(true);
+  });
 
   it("schedules Recognition and Production tracks independently with ts-fsrs", () => {
     const previews = previewRatings(undefined, DEFAULT_SETTINGS.srs, fixedNow);
@@ -133,9 +168,12 @@ describe("Dual-direction FSRS engine & study queue", () => {
   });
 
   it("computes streak and 30d retention from revlog JSONL", () => {
+    const yesterday = new Date(2026, 11, 26, 10, 0, 0).toISOString();
+    const today1 = new Date(2026, 11, 27, 10, 0, 0).toISOString();
+    const today2 = new Date(2026, 11, 27, 11, 0, 0).toISOString();
     const raw = [
       serializeRevlogEntry({
-        ts: "2026-12-26T10:00:00Z",
+        ts: yesterday,
         path: "a.md",
         jp: "伝統",
         direction: "rec",
@@ -146,7 +184,7 @@ describe("Dual-direction FSRS engine & study queue", () => {
         difficulty: 5,
       }),
       serializeRevlogEntry({
-        ts: "2026-12-27T10:00:00Z",
+        ts: today1,
         path: "a.md",
         jp: "伝統",
         direction: "prod",
@@ -157,7 +195,7 @@ describe("Dual-direction FSRS engine & study queue", () => {
         difficulty: 6,
       }),
       serializeRevlogEntry({
-        ts: "2026-12-27T11:00:00Z",
+        ts: today2,
         path: "b.md",
         jp: "今年",
         direction: "rec",
