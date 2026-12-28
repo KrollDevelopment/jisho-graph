@@ -77,7 +77,12 @@ export class JishoStudyItemView extends BaseSvelteView {
     this.contentEl.empty();
     this.component = mount(StudyView, {
       target: this.contentEl,
-      props: { bridge: this.bridge, initialMode: this.initialMode },
+      props: {
+        bridge: this.bridge,
+        initialMode: this.initialMode,
+        isViewActive: () =>
+          this.app.workspace.getActiveViewOfType(JishoStudyItemView) === this,
+      },
     });
   }
 }

@@ -42,6 +42,9 @@ class JishoGridRenderChild extends MarkdownRenderChild {
   private options: GridBlockOptions;
   private mounted: Record<string, unknown> | null = null;
   private unsub: (() => void) | null = null;
+  private renderSeq = 0;
+  private unloaded = false;
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     containerEl: HTMLElement,
@@ -54,13 +57,25 @@ class JishoGridRenderChild extends MarkdownRenderChild {
   }
 
   override onload(): void {
+    this.unloaded = false;
     void this.render();
     this.unsub = this.bridge.onIndexChange(() => {
-      void this.render();
+      if (this.unloaded) return;
+      if (this.debounceTimer) clearTimeout(this.debounceTimer);
+      this.debounceTimer = setTimeout(() => {
+        this.debounceTimer = null;
+        if (!this.unloaded) void this.render();
+      }, 150);
     });
   }
 
   override onunload(): void {
+    this.unloaded = true;
+    this.renderSeq++;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
     this.unsub?.();
     this.unsub = null;
     if (this.mounted) {
@@ -70,13 +85,20 @@ class JishoGridRenderChild extends MarkdownRenderChild {
   }
 
   private async render(): Promise<void> {
+    const seq = ++this.renderSeq;
+    const loaded = await this.bridge.loadFrequencyDataset(this.options.dataset);
+
+    // Guard against stale async completion or unmount during await
+    if (this.unloaded || seq !== this.renderSeq) {
+      return;
+    }
+
     if (this.mounted) {
       void unmount(this.mounted);
       this.mounted = null;
     }
     this.containerEl.empty();
 
-    const loaded = await this.bridge.loadFrequencyDataset(this.options.dataset);
     if (loaded.error || loaded.entries.length === 0) {
       const msg = this.containerEl.createDiv({ cls: "jg-muted" });
       msg.setText(loaded.error ?? "No frequency entries found.");

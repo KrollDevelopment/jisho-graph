@@ -114,9 +114,38 @@
     }
   }
 
+  async function safeCopyToClipboard(text: string, label: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        bridge.notify(`${label} copied to clipboard!`);
+        return;
+      }
+    } catch {
+      // Fall through to legacy textarea copy fallback (e.g. mobile WebViews)
+    }
+
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (ok) {
+        bridge.notify(`${label} copied to clipboard!`);
+        return;
+      }
+    } catch {
+      // Ignore fallback errors
+    }
+    bridge.notify(`Could not access clipboard automatically — select and copy the text box manually.`);
+  }
+
   async function copyPrompt() {
-    await navigator.clipboard.writeText(generatedPrompt);
-    bridge.notify("Prompt copied to clipboard!");
+    await safeCopyToClipboard(generatedPrompt, "Prompt");
   }
 
   async function sendToLocalLlm() {
@@ -135,8 +164,7 @@
 
   async function copyResponse() {
     if (!llmResponse) return;
-    await navigator.clipboard.writeText(llmResponse);
-    bridge.notify("LLM response copied to clipboard!");
+    await safeCopyToClipboard(llmResponse, "LLM response");
   }
 </script>
 

@@ -10,9 +10,11 @@
   let {
     bridge,
     initialMode = "mixed",
+    isViewActive = () => true,
   }: {
     bridge: JishoPluginBridge;
     initialMode?: StudyMode;
+    isViewActive?: () => boolean;
   } = $props();
 
   let mode = $state<StudyMode>(untrack(() => initialMode));
@@ -27,30 +29,39 @@
   let completedCount = $state(0);
   let cardStartTime = $state(Date.now());
   let busy = $state(false);
+  let indexVersion = $state(0);
   let bodyEl = $state<HTMLDivElement | null>(null);
 
-  const topics = $derived(bridge.getTopicNotes());
+  const topics = $derived.by(() => {
+    void indexVersion;
+    return bridge.getTopicNotes();
+  });
   const currentItem = $derived(queue[currentIndex] ?? null);
-  const currentNote = $derived(currentItem?.note ?? null);
+  // Always hydrate from live VaultIndex so re-queued "Again" cards never use stale SRS state
+  const currentNote = $derived.by(() => {
+    void indexVersion;
+    if (!currentItem) return null;
+    return bridge.getIndex().getByPath(currentItem.note.path) ?? currentItem.note;
+  });
   const settings = $derived(bridge.getSettings());
 
   const previews = $derived.by(() => {
-    if (!currentItem) return null;
+    if (!currentItem || !currentNote) return null;
     const track =
-      currentItem.direction === "rec" ? currentItem.note.rec : currentItem.note.prod;
+      currentItem.direction === "rec" ? currentNote.rec : currentNote.prod;
     return previewRatings(track, settings.srs, new Date());
   });
 
   const typedMatchStatus = $derived.by(() => {
-    if (!currentItem || currentItem.direction !== "prod" || !typedAnswer.trim()) {
+    if (!currentItem || !currentNote || currentItem.direction !== "prod" || !typedAnswer.trim()) {
       return null;
     }
     const raw = typedAnswer.trim();
     const asHira = normalizeToHiragana(toHiragana(raw));
     const expectedForms = [
-      ...currentItem.note.jp,
-      currentItem.note.kana,
-      normalizeToHiragana(currentItem.note.kana),
+      ...currentNote.jp,
+      currentNote.kana,
+      normalizeToHiragana(currentNote.kana),
     ].filter(Boolean);
 
     if (expectedForms.includes(raw) || expectedForms.includes(asHira)) {
@@ -80,19 +91,29 @@
 
   onMount(() => {
     rebuildQueue();
+    const unsub = bridge.onIndexChange(() => {
+      indexVersion++;
+    });
+
     const onKeyDown = (e: KeyboardEvent) => {
+      // Only handle hotkeys when this StudyView is the active Obsidian leaf
+      if (!isViewActive()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable
       ) {
-        if (e.key === "Enter" && !revealed && currentItem) {
+        if (e.key === "Enter" && !revealed && currentItem && target instanceof HTMLInputElement) {
           e.preventDefault();
           revealCard();
         }
         return;
       }
-      if (!currentItem) return;
+      if (!currentItem || !currentNote) return;
       if (e.code === "Space" && !revealed) {
         e.preventDefault();
         revealCard();
@@ -103,50 +124,75 @@
         else if (e.key === "4") void grade("easy");
       }
       if (e.key.toLowerCase() === "a") {
-        bridge.speakJapanese(currentItem.note.kana || currentItem.note.primaryJp);
+        bridge.speakJapanese(currentNote.primaryJp || currentNote.kana);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      unsub();
+      window.removeEventListener("keydown", onKeyDown);
+    };
   });
 
+  let renderSeq = 0;
   $effect(() => {
-    if (revealed && currentItem && bodyEl) {
-      bodyEl.innerHTML = "";
-      void bridge.renderMarkdown(
-        currentItem.note.bodyText,
-        bodyEl,
-        currentItem.note.path,
-      );
+    const seq = ++renderSeq;
+    let disposeRender: (() => void) | null = null;
+    let cancelled = false;
+
+    if (revealed && currentNote && bodyEl) {
+      const targetEl = bodyEl;
+      targetEl.innerHTML = "";
+      void bridge
+        .renderMarkdown(currentNote.bodyText, targetEl, currentNote.path)
+        .then((dispose) => {
+          if (cancelled || seq !== renderSeq) {
+            dispose();
+            return;
+          }
+          disposeRender = dispose;
+        });
     }
+
+    return () => {
+      cancelled = true;
+      disposeRender?.();
+      disposeRender = null;
+    };
   });
 
   function revealCard() {
     revealed = true;
-    if (settings.srs.enableAudioTts && currentItem) {
-      bridge.speakJapanese(currentItem.note.kana || currentItem.note.primaryJp);
+    if (settings.srs.enableAudioTts && currentNote) {
+      bridge.speakJapanese(currentNote.primaryJp || currentNote.kana);
     }
   }
 
   async function grade(rating: SrsRatingName) {
-    if (!currentItem || busy) return;
+    if (!currentItem || !currentNote || busy) return;
     busy = true;
     try {
       const durationMs = Math.max(0, Date.now() - cardStartTime);
       await bridge.recordCardReview(
-        currentItem.note,
+        currentNote,
         currentItem.direction,
         rating,
         durationMs,
       );
       completedCount++;
 
-      // Re-queue intraday "again" cards a few slots later in the current session
-      if (rating === "again" && queue.length > currentIndex + 1) {
+      // Always re-queue intraday "again" cards (including when it is the final card)
+      if (rating === "again") {
+        const refreshed = bridge.getIndex().getByPath(currentNote.path) ?? currentNote;
         const insertAt = Math.min(queue.length, currentIndex + 4);
+        const requeued: StudyQueueItem = {
+          ...currentItem,
+          note: refreshed,
+          isNew: false,
+        };
         queue = [
           ...queue.slice(0, insertAt),
-          currentItem,
+          requeued,
           ...queue.slice(insertAt),
         ];
       }
@@ -230,7 +276,7 @@
             <button
               class="jg-btn jg-btn-sm"
               title="Play Japanese TTS (A)"
-              onclick={() => bridge.speakJapanese(currentNote.kana || currentNote.primaryJp)}
+              onclick={() => bridge.speakJapanese(currentNote.primaryJp || currentNote.kana)}
             >
               🔊 Audio
             </button>

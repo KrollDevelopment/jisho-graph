@@ -1,4 +1,4 @@
-import { MarkdownRenderer, Notice, Plugin, TFile } from "obsidian";
+import { Component, MarkdownRenderer, MarkdownView, Notice, Plugin, TFile } from "obsidian";
 import {
   DEFAULT_SETTINGS,
   type CardDirection,
@@ -7,6 +7,7 @@ import {
   type JishoNote,
   type JishoPluginSettings,
   type LintIssue,
+  type RevlogEntry,
   type SrsRatingName,
 } from "./core/types";
 import {
@@ -59,6 +60,7 @@ export default class JishoGraphPlugin extends Plugin {
   dataManager!: PluginDataManager;
   private statusBarEl: HTMLElement | null = null;
   private bridge!: JishoPluginBridge;
+  private lastActiveMarkdownFile: TFile | null = null;
 
   override async onload(): Promise<void> {
     await this.loadSettings();
@@ -114,38 +116,65 @@ export default class JishoGraphPlugin extends Plugin {
 
     // Wait for layout & metadata cache readiness before initial vault scan
     this.app.workspace.onLayoutReady(() => {
+      const current = this.app.workspace.getActiveFile();
+      if (current && current.extension === "md") {
+        this.lastActiveMarkdownFile = current;
+      }
       void this.rescanVault();
     });
 
-    // Incremental vault synchronization
+    // Track last focused Markdown file so "Load Active Note" works even from custom ItemViews
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", (leaf) => {
+        if (leaf?.view instanceof MarkdownView && leaf.view.file?.extension === "md") {
+          this.lastActiveMarkdownFile = leaf.view.file;
+        }
+      }),
+    );
+    this.registerEvent(
+      this.app.workspace.on("file-open", (file) => {
+        if (file instanceof TFile && file.extension === "md") {
+          this.lastActiveMarkdownFile = file;
+        }
+      }),
+    );
+
+    // Coalesced incremental vault synchronization
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
         if (file instanceof TFile && file.extension === "md") {
-          void this.scanner.scanFile(file);
+          this.scanner.scheduleFileScan(file);
         }
       }),
     );
     this.registerEvent(
       this.app.vault.on("create", (file) => {
         if (file instanceof TFile && file.extension === "md") {
-          void this.scanner.scanFile(file);
+          this.scanner.scheduleFileScan(file);
         }
       }),
     );
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
         if (file instanceof TFile && file.extension === "md") {
-          this.scanner.handleDelete(file.path);
+          if (this.lastActiveMarkdownFile?.path === file.path) {
+            this.lastActiveMarkdownFile = null;
+          }
+          this.scanner.scheduleDelete(file.path);
         }
       }),
     );
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
         if (file instanceof TFile && file.extension === "md") {
-          void this.scanner.handleRename(file, oldPath);
+          this.scanner.scheduleRename(file, oldPath);
         }
       }),
     );
+  }
+
+  override onunload(): void {
+    this.scanner?.dispose();
   }
 
   private registerCommands(): void {
@@ -324,7 +353,10 @@ export default class JishoGraphPlugin extends Plugin {
       },
 
       renderMarkdown: async (markdown, container, sourcePath) => {
-        await MarkdownRenderer.render(this.app, markdown, container, sourcePath, this);
+        const comp = new Component();
+        comp.load();
+        await MarkdownRenderer.render(this.app, markdown, container, sourcePath, comp);
+        return () => comp.unload();
       },
 
       recordCardReview: async (
@@ -336,34 +368,38 @@ export default class JishoGraphPlugin extends Plugin {
         const file = this.scanner.getFileByPath(note.path);
         if (!file) return;
 
+        // Always read freshest indexed note to prevent stale snapshots on re-queued cards
+        const latestNote = this.scanner.index.getByPath(note.path) ?? note;
         const now = new Date();
-        const prevTrack = direction === "rec" ? note.rec : note.prod;
+        const prevTrack = direction === "rec" ? latestNote.rec : latestNote.prod;
         const outcome = reviewTrack(prevTrack, rating, this.settings.srs, now);
 
-        const nextRec = direction === "rec" ? outcome.track : note.rec;
-        const nextProd = direction === "prod" ? outcome.track : note.prod;
-        const nextStatus = deriveStatusFromTracks(note.status, nextRec, nextProd);
+        const nextRec = direction === "rec" ? outcome.track : latestNote.rec;
+        const nextProd = direction === "prod" ? outcome.track : latestNote.prod;
+        const nextStatus = deriveStatusFromTracks(latestNote.status, nextRec, nextProd);
 
         const patch: Record<string, unknown> = {
           ...serializeSrsTrack(direction, outcome.track),
           jg_status: nextStatus,
         };
-        if (!note.rawFrontmatter.jg_type && note.type) {
-          patch.jg_type = note.type;
+        if (!latestNote.rawFrontmatter.jg_type && latestNote.type) {
+          patch.jg_type = latestNote.type;
         }
 
-        await applyFrontmatterPatch(this.app, file, patch);
-        await this.dataManager.appendRevlog({
-          ts: now.toISOString(),
-          path: note.path,
-          jp: note.primaryJp,
-          direction,
-          rating,
-          prevInterval: outcome.prevInterval,
-          nextInterval: outcome.nextInterval,
-          stability: outcome.track.stability,
-          difficulty: outcome.track.difficulty,
-          durationMs,
+        await this.scanner.withSuspendedEvents(async () => {
+          await applyFrontmatterPatch(this.app, file, patch);
+          await this.dataManager.appendRevlog({
+            ts: now.toISOString(),
+            path: latestNote.path,
+            jp: latestNote.primaryJp,
+            direction,
+            rating,
+            prevInterval: outcome.prevInterval,
+            nextInterval: outcome.nextInterval,
+            stability: outcome.track.stability,
+            difficulty: outcome.track.difficulty,
+            durationMs,
+          });
         });
         await this.scanner.scanFile(file);
       },
@@ -388,12 +424,16 @@ export default class JishoGraphPlugin extends Plugin {
       getConnectedPaths: (topicPath) => this.scanner.getConnectedPaths(topicPath),
 
       applyFix: async (issue: LintIssue) => {
-        await applyLintFix(this.app, issue);
+        await this.scanner.withSuspendedEvents(async () => {
+          await applyLintFix(this.app, issue);
+        });
         await this.rescanVault();
       },
 
       applyBatchFixes: async (issues, onProgress) => {
-        const res = await applyBatchLintFixes(this.app, issues, onProgress);
+        const res = await this.scanner.withSuspendedEvents(async () => {
+          return applyBatchLintFixes(this.app, issues, onProgress);
+        });
         await this.rescanVault();
         return res;
       },
@@ -440,7 +480,16 @@ export default class JishoGraphPlugin extends Plugin {
       },
 
       getActiveNoteText: async () => {
-        const file = this.app.workspace.getActiveFile();
+        const active = this.app.workspace.getActiveFile();
+        let file: TFile | null = active && active.extension === "md" ? active : null;
+        if (!file && this.lastActiveMarkdownFile) {
+          const existing = this.app.vault.getAbstractFileByPath(
+            this.lastActiveMarkdownFile.path,
+          );
+          if (existing instanceof TFile && existing.extension === "md") {
+            file = existing;
+          }
+        }
         if (!file) return null;
         const text = await this.app.vault.read(file);
         return { path: file.path, text };
@@ -451,52 +500,68 @@ export default class JishoGraphPlugin extends Plugin {
 
       applyConversationUpdates: async (items: ConversationUpdateItem[]) => {
         const now = new Date();
-        let count = 0;
-
+        // Group updates by note path so notes appearing in both User (prod) and AI (rec)
+        // merge into one atomic frontmatter patch with no stale-cache conflict.
+        const grouped = new Map<string, ConversationUpdateItem[]>();
         for (const item of items) {
-          const file = this.scanner.getFileByPath(item.note.path);
-          if (!file) continue;
-
-          const latestNote = this.scanner.index.getByPath(item.note.path) ?? item.note;
-          const prevTrack =
-            item.direction === "rec" ? latestNote.rec : latestNote.prod;
-          const outcome = applyConversationReview(
-            prevTrack,
-            item.direction,
-            item.mode,
-            this.settings.srs,
-            now,
-          );
-
-          const nextRec = item.direction === "rec" ? outcome.track : latestNote.rec;
-          const nextProd = item.direction === "prod" ? outcome.track : latestNote.prod;
-          const nextStatus = deriveStatusFromTracks(latestNote.status, nextRec, nextProd);
-
-          const patch: Record<string, unknown> = {
-            ...serializeSrsTrack(item.direction, outcome.track),
-            jg_status: nextStatus,
-          };
-          if (!latestNote.rawFrontmatter.jg_type && latestNote.type) {
-            patch.jg_type = latestNote.type;
-          }
-
-          await applyFrontmatterPatch(this.app, file, patch);
-          await this.dataManager.appendRevlog({
-            ts: now.toISOString(),
-            path: latestNote.path,
-            jp: latestNote.primaryJp,
-            direction: item.direction,
-            rating: outcome.track.lastResult ?? "passive_seen",
-            prevInterval: outcome.prevInterval,
-            nextInterval: outcome.nextInterval,
-            stability: outcome.track.stability,
-            difficulty: outcome.track.difficulty,
-          });
-          await this.scanner.scanFile(file);
-          count++;
+          const list = grouped.get(item.note.path);
+          if (list) list.push(item);
+          else grouped.set(item.note.path, [item]);
         }
 
-        return count;
+        const revlogEntries: RevlogEntry[] = [];
+        let updatedTrackCount = 0;
+
+        await this.scanner.withSuspendedEvents(async () => {
+          for (const [notePath, noteItems] of grouped) {
+            const file = this.scanner.getFileByPath(notePath);
+            if (!file) continue;
+
+            const latestNote = this.scanner.index.getByPath(notePath) ?? noteItems[0]!.note;
+            let nextRec = latestNote.rec;
+            let nextProd = latestNote.prod;
+            const patch: Record<string, unknown> = {};
+
+            for (const item of noteItems) {
+              const prevTrack = item.direction === "rec" ? nextRec : nextProd;
+              const outcome = applyConversationReview(
+                prevTrack,
+                item.direction,
+                item.mode,
+                this.settings.srs,
+                now,
+              );
+              if (item.direction === "rec") nextRec = outcome.track;
+              else nextProd = outcome.track;
+
+              Object.assign(patch, serializeSrsTrack(item.direction, outcome.track));
+              revlogEntries.push({
+                ts: now.toISOString(),
+                path: latestNote.path,
+                jp: latestNote.primaryJp,
+                direction: item.direction,
+                rating: outcome.track.lastResult ?? "passive_seen",
+                prevInterval: outcome.prevInterval,
+                nextInterval: outcome.nextInterval,
+                stability: outcome.track.stability,
+                difficulty: outcome.track.difficulty,
+              });
+              updatedTrackCount++;
+            }
+
+            patch.jg_status = deriveStatusFromTracks(latestNote.status, nextRec, nextProd);
+            if (!latestNote.rawFrontmatter.jg_type && latestNote.type) {
+              patch.jg_type = latestNote.type;
+            }
+
+            await applyFrontmatterPatch(this.app, file, patch);
+          }
+
+          await this.dataManager.appendRevlogBatch(revlogEntries);
+        });
+
+        await this.rescanVault();
+        return updatedTrackCount;
       },
 
       loadCustomPromptTemplate: async (templateId: string) => {

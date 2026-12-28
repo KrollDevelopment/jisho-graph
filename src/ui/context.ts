@@ -64,8 +64,8 @@ export interface JishoPluginBridge {
   openQuickCreateModal(prefill?: QuickCreatePrefill): void;
   openSettingsTab(): void;
 
-  // Markdown rendering inside Svelte views
-  renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string): Promise<void>;
+  // Markdown rendering inside Svelte views (returns cleanup disposer for Component lifecycle)
+  renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string): Promise<() => void>;
 
   // SRS Actions
   recordCardReview(
