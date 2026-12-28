@@ -110,14 +110,18 @@ export class PluginDataManager {
   }
 
   async appendRevlog(entry: RevlogEntry): Promise<void> {
+    await this.appendRevlogBatch([entry]);
+  }
+
+  async appendRevlogBatch(entries: RevlogEntry[]): Promise<void> {
+    if (entries.length === 0) return;
     const adapter = this.app.vault.adapter;
     const revlogPath = this.getRevlogPath();
-    const line = `${serializeRevlogEntry(entry)}\n`;
+    const chunk = entries.map((e) => serializeRevlogEntry(e)).join("\n") + "\n";
     if (await adapter.exists(revlogPath)) {
-      const existing = await adapter.read(revlogPath);
-      await adapter.write(revlogPath, existing + line);
+      await adapter.append(revlogPath, chunk);
     } else {
-      await adapter.write(revlogPath, line);
+      await adapter.write(revlogPath, chunk);
     }
   }
 

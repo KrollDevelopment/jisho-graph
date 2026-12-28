@@ -1,4 +1,4 @@
-import { TFile, type App } from "obsidian";
+import { TFile, parseYaml, type App } from "obsidian";
 import type { JishoNote, JishoPluginSettings } from "../core/types";
 import { buildJishoNote, stripFrontmatter } from "../core/schema/frontmatter";
 import { VaultIndex } from "../core/index/vaultIndex";
@@ -24,11 +24,38 @@ export function toRelativePath(filePath: string, root: string): string {
   return normPath;
 }
 
+/**
+ * Parse YAML frontmatter directly from raw markdown text so reads immediately
+ * after processFrontMatter() are always disk-consistent (never stale metadataCache).
+ */
+function parseFrontmatterFromContent(
+  rawContent: string,
+  fallback?: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  const match = rawContent.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) return null;
+  const yamlText = match[1] ?? "";
+  if (!yamlText.trim()) return {};
+  try {
+    const parsed: unknown = parseYaml(yamlText);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return {};
+  } catch {
+    return fallback ? { ...fallback } : {};
+  }
+}
+
 export class VaultScanner {
   readonly index = new VaultIndex();
   private app: App;
   private getSettings: () => JishoPluginSettings;
   private listeners = new Set<() => void>();
+  private suspendedDepth = 0;
+  private pendingFiles = new Map<string, TFile>();
+  private pendingDeletes = new Set<string>();
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(app: App, getSettings: () => JishoPluginSettings) {
     this.app = app;
@@ -50,6 +77,98 @@ export class VaultScanner {
     }
   }
 
+  isSuspended(): boolean {
+    return this.suspendedDepth > 0;
+  }
+
+  /**
+   * Pause incremental vault event re-indexing during bulk writes (batch linter, conversation updates).
+   */
+  async withSuspendedEvents<T>(fn: () => Promise<T>): Promise<T> {
+    this.suspendedDepth++;
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    try {
+      return await fn();
+    } finally {
+      this.suspendedDepth = Math.max(0, this.suspendedDepth - 1);
+      if (this.suspendedDepth === 0) {
+        this.pendingFiles.clear();
+        this.pendingDeletes.clear();
+      }
+    }
+  }
+
+  /**
+   * Queue an incremental file update (coalesced over 150ms to prevent O(N^2) rebuild storms).
+   */
+  scheduleFileScan(file: TFile): void {
+    if (this.suspendedDepth > 0) return;
+    this.pendingDeletes.delete(file.path);
+    this.pendingFiles.set(file.path, file);
+    this.scheduleFlush();
+  }
+
+  scheduleDelete(path: string): void {
+    if (this.suspendedDepth > 0) return;
+    this.pendingFiles.delete(path);
+    this.pendingDeletes.add(path);
+    this.scheduleFlush();
+  }
+
+  scheduleRename(file: TFile, oldPath: string): void {
+    if (this.suspendedDepth > 0) return;
+    this.pendingFiles.delete(oldPath);
+    this.pendingDeletes.add(oldPath);
+    this.pendingFiles.set(file.path, file);
+    this.scheduleFlush();
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.flushPending();
+    }, 150);
+  }
+
+  private async flushPending(): Promise<void> {
+    if (this.suspendedDepth > 0) return;
+    const files = Array.from(this.pendingFiles.values());
+    const deletes = Array.from(this.pendingDeletes.values());
+    this.pendingFiles.clear();
+    this.pendingDeletes.clear();
+    if (files.length === 0 && deletes.length === 0) return;
+
+    const settings = this.getSettings();
+    const map = new Map(this.index.getAllNotes().map((n) => [n.path, n]));
+
+    for (const delPath of deletes) {
+      map.delete(delPath);
+    }
+
+    for (const file of files) {
+      if (!isInsideJapaneseRoot(file.path, settings.japaneseRoot)) {
+        map.delete(file.path);
+        continue;
+      }
+      const note = await this.readNote(file, settings, false);
+      if (note) map.set(note.path, note);
+    }
+
+    this.index.rebuild(Array.from(map.values()));
+    this.emitChange();
+  }
+
+  dispose(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+  }
+
   async scanAll(): Promise<void> {
     const settings = this.getSettings();
     const files = this.app.vault
@@ -58,7 +177,7 @@ export class VaultScanner {
 
     const notes: JishoNote[] = [];
     for (const file of files) {
-      const note = await this.readNote(file, settings);
+      const note = await this.readNote(file, settings, true);
       if (note) notes.push(note);
     }
 
@@ -73,7 +192,8 @@ export class VaultScanner {
       this.emitChange();
       return;
     }
-    const note = await this.readNote(file, settings);
+    // Use direct vault.read() for single-file refreshes right after writes
+    const note = await this.readNote(file, settings, false);
     if (note) {
       this.index.upsert(note);
       this.emitChange();
@@ -93,17 +213,22 @@ export class VaultScanner {
   private async readNote(
     file: TFile,
     settings: JishoPluginSettings,
+    useCache: boolean,
   ): Promise<JishoNote | null> {
     const cache = this.app.metadataCache.getFileCache(file);
-    const rawContent = await this.app.vault.cachedRead(file);
+    const rawContent = useCache
+      ? await this.app.vault.cachedRead(file)
+      : await this.app.vault.read(file);
     const bodyText = stripFrontmatter(rawContent);
 
-    const fm = cache?.frontmatter
+    const cacheFm = cache?.frontmatter
       ? ({ ...cache.frontmatter } as Record<string, unknown>)
       : null;
-    if (fm && "position" in fm) {
-      delete fm.position;
+    if (cacheFm && "position" in cacheFm) {
+      delete cacheFm.position;
     }
+
+    const fm = parseFrontmatterFromContent(rawContent, cacheFm);
 
     const tags = new Set<string>();
     if (Array.isArray(fm?.tags)) {
@@ -143,9 +268,6 @@ export class VaultScanner {
     );
   }
 
-  /**
-   * Return candidate Topic / Memory Structure notes (notes with outgoing links to study notes).
-   */
   getTopicNotes(): Array<{ path: string; title: string; linkedStudyCount: number }> {
     const studyPaths = new Set(this.index.getStudyNotes().map((n) => n.path));
     const topics: Array<{ path: string; title: string; linkedStudyCount: number }> = [];
@@ -168,9 +290,6 @@ export class VaultScanner {
     return topics.sort((a, b) => b.linkedStudyCount - a.linkedStudyCount || a.title.localeCompare(b.title));
   }
 
-  /**
-   * Resolve the set of study note paths directly connected to (or from) a given topic note.
-   */
   getConnectedPaths(topicPath: string): Set<string> {
     const set = new Set<string>();
     const resolved = this.app.metadataCache.resolvedLinks[topicPath] ?? {};

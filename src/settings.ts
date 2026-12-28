@@ -4,10 +4,19 @@ import { LLM_PRESETS, fetchAvailableModels } from "./obsidian/llmClient";
 
 export class JishoGraphSettingTab extends PluginSettingTab {
   plugin: JishoGraphPlugin;
+  private rescanTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(app: App, plugin: JishoGraphPlugin) {
     super(app, plugin);
     this.plugin = plugin;
+  }
+
+  private scheduleRescan(): void {
+    if (this.rescanTimer) clearTimeout(this.rescanTimer);
+    this.rescanTimer = setTimeout(() => {
+      this.rescanTimer = null;
+      void this.plugin.rescanVault();
+    }, 400);
   }
 
   display(): void {
@@ -31,7 +40,7 @@ export class JishoGraphSettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.japaneseRoot = value.trim();
             await this.plugin.saveSettings();
-            await this.plugin.rescanVault();
+            this.scheduleRescan();
           }),
       );
 
