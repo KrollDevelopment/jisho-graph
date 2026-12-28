@@ -1,0 +1,7 @@
+# Supply-chain hardening (pnpm 12)
+# Require a 24-hour cooling-off window after npm publication before resolving versions
+minimumReleaseAge: 1440
+
+# Block all third-party install/postinstall lifecycle scripts except esbuild's native binary setup
+allowBuilds:
+  esbuild: true

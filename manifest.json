@@ -1,0 +1,10 @@
+{
+  "id": "jisho-graph",
+  "name": "Jisho Graph",
+  "version": "0.1.0",
+  "minAppVersion": "1.6.0",
+  "description": "Graph-aware Japanese study toolkit for Obsidian: dual-direction FSRS spaced repetition, frontmatter & convention linting, interactive frequency grids, conversation review parsing, text difficulty analysis, and LLM prompt generation.",
+  "author": "Chris Kroll",
+  "authorUrl": "",
+  "isDesktopOnly": false
+}

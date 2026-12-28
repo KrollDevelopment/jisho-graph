@@ -1,0 +1,548 @@
+import { MarkdownRenderer, Notice, Plugin, TFile } from "obsidian";
+import {
+  DEFAULT_SETTINGS,
+  type CardDirection,
+  type FrequencyDatasetConfig,
+  type FrequencyEntry,
+  type JishoNote,
+  type JishoPluginSettings,
+  type LintIssue,
+  type SrsRatingName,
+} from "./core/types";
+import {
+  deriveStatusFromTracks,
+  serializeSrsTrack,
+} from "./core/schema/frontmatter";
+import {
+  applyConversationReview,
+  reviewTrack,
+} from "./core/srs/fsrsEngine";
+import { computeStudyCounts, type StudyMode } from "./core/srs/queueBuilder";
+import { parseFrequencyCsv } from "./core/frequency/csvParser";
+import { VaultScanner } from "./obsidian/vaultScanner";
+import {
+  applyBatchLintFixes,
+  applyFrontmatterPatch,
+  applyLintFix,
+} from "./obsidian/frontmatterWriter";
+import { createStudyNote, type CreateStudyNoteInput } from "./obsidian/noteCreator";
+import { PluginDataManager } from "./obsidian/dictManager";
+import { runChatCompletion } from "./obsidian/llmClient";
+import { JishoGraphSettingTab } from "./settings";
+import type {
+  ConversationUpdateItem,
+  JishoPluginBridge,
+  PromptModalPrefill,
+  QuickCreatePrefill,
+} from "./ui/context";
+import {
+  JishoDashboardItemView,
+  JishoFrequencyItemView,
+  JishoLinterItemView,
+  JishoStudyItemView,
+  JishoTextAnalyzerItemView,
+  VIEW_TYPE_DASHBOARD,
+  VIEW_TYPE_FREQUENCY,
+  VIEW_TYPE_LINTER,
+  VIEW_TYPE_STUDY,
+  VIEW_TYPE_TEXT_ANALYZER,
+} from "./ui/views/ObsidianViews";
+import {
+  JishoPromptObsidianModal,
+  JishoQuickCreateObsidianModal,
+} from "./ui/modals/ObsidianModals";
+import { createGridCodeblockProcessor } from "./ui/codeblocks/gridCodeblock";
+
+export default class JishoGraphPlugin extends Plugin {
+  settings: JishoPluginSettings = structuredClone(DEFAULT_SETTINGS);
+  scanner!: VaultScanner;
+  dataManager!: PluginDataManager;
+  private statusBarEl: HTMLElement | null = null;
+  private bridge!: JishoPluginBridge;
+
+  override async onload(): Promise<void> {
+    await this.loadSettings();
+
+    this.scanner = new VaultScanner(this.app, () => this.settings);
+    this.dataManager = new PluginDataManager(this.app, this.manifest.id);
+    this.bridge = this.createBridge();
+
+    // Register custom views
+    this.registerView(
+      VIEW_TYPE_DASHBOARD,
+      (leaf) => new JishoDashboardItemView(leaf, this.bridge),
+    );
+    this.registerView(
+      VIEW_TYPE_STUDY,
+      (leaf) => new JishoStudyItemView(leaf, this.bridge),
+    );
+    this.registerView(
+      VIEW_TYPE_FREQUENCY,
+      (leaf) => new JishoFrequencyItemView(leaf, this.bridge),
+    );
+    this.registerView(
+      VIEW_TYPE_LINTER,
+      (leaf) => new JishoLinterItemView(leaf, this.bridge),
+    );
+    this.registerView(
+      VIEW_TYPE_TEXT_ANALYZER,
+      (leaf) => new JishoTextAnalyzerItemView(leaf, this.bridge),
+    );
+
+    // Live Markdown codeblock: ```jisho-grid```
+    this.registerMarkdownCodeBlockProcessor(
+      "jisho-grid",
+      createGridCodeblockProcessor(this.bridge),
+    );
+
+    // Ribbon & Status Bar
+    this.addRibbonIcon("languages", "Open Jisho Graph Dashboard", () => {
+      void this.activateView(VIEW_TYPE_DASHBOARD);
+    });
+
+    this.statusBarEl = this.addStatusBarItem();
+    this.statusBarEl.addClass("mod-clickable");
+    this.statusBarEl.addEventListener("click", () => {
+      void this.activateView(VIEW_TYPE_DASHBOARD);
+    });
+
+    this.scanner.onChange(() => this.updateStatusBar());
+
+    // Commands
+    this.registerCommands();
+    this.addSettingTab(new JishoGraphSettingTab(this.app, this));
+
+    // Wait for layout & metadata cache readiness before initial vault scan
+    this.app.workspace.onLayoutReady(() => {
+      void this.rescanVault();
+    });
+
+    // Incremental vault synchronization
+    this.registerEvent(
+      this.app.metadataCache.on("changed", (file) => {
+        if (file instanceof TFile && file.extension === "md") {
+          void this.scanner.scanFile(file);
+        }
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("create", (file) => {
+        if (file instanceof TFile && file.extension === "md") {
+          void this.scanner.scanFile(file);
+        }
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        if (file instanceof TFile && file.extension === "md") {
+          this.scanner.handleDelete(file.path);
+        }
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        if (file instanceof TFile && file.extension === "md") {
+          void this.scanner.handleRename(file, oldPath);
+        }
+      }),
+    );
+  }
+
+  private registerCommands(): void {
+    this.addCommand({
+      id: "open-dashboard",
+      name: "Open Jisho Graph Dashboard",
+      callback: () => void this.activateView(VIEW_TYPE_DASHBOARD),
+    });
+
+    this.addCommand({
+      id: "study-mixed",
+      name: "Start SRS Study Session (Mixed Rec + Prod)",
+      callback: () => void this.bridge.openStudyView("mixed"),
+    });
+
+    this.addCommand({
+      id: "study-rec",
+      name: "Start Recognition Study (JP → EN)",
+      callback: () => void this.bridge.openStudyView("rec_only"),
+    });
+
+    this.addCommand({
+      id: "study-prod",
+      name: "Start Production Study (EN → JP)",
+      callback: () => void this.bridge.openStudyView("prod_only"),
+    });
+
+    this.addCommand({
+      id: "study-asymmetric-gap",
+      name: "Drill Asymmetric Recall Gaps (Rec >> Prod)",
+      callback: () => void this.bridge.openStudyView("asymmetric_gap"),
+    });
+
+    this.addCommand({
+      id: "open-frequency-grid",
+      name: "Open Visual Vocabulary Frequency Grid",
+      callback: () => void this.activateView(VIEW_TYPE_FREQUENCY),
+    });
+
+    this.addCommand({
+      id: "open-linter",
+      name: "Open Vault Linter & Frontmatter Repair",
+      callback: () => void this.activateView(VIEW_TYPE_LINTER),
+    });
+
+    this.addCommand({
+      id: "analyze-conversation",
+      name: "Parse Conversation Text to Update Review Dates",
+      callback: () => void this.bridge.openTextAnalyzerView("conversation"),
+    });
+
+    this.addCommand({
+      id: "analyze-coverage",
+      name: "Analyze Text / Subtitle Difficulty & % Known",
+      callback: () => void this.bridge.openTextAnalyzerView("coverage"),
+    });
+
+    this.addCommand({
+      id: "open-prompt-generator",
+      name: "Generate LLM Study Prompt (Conversation / Connecto / Story)",
+      callback: () => this.bridge.openPromptModal({ tab: "conversation" }),
+    });
+
+    this.addCommand({
+      id: "connecto-active-note",
+      name: "Generate Nihongo Connecto Prompt for Active Note",
+      callback: () => {
+        const active = this.app.workspace.getActiveFile();
+        const note = active ? this.scanner.index.getByPath(active.path) : undefined;
+        this.bridge.openPromptModal({
+          tab: "nihongo_connecto",
+          jp: note?.primaryJp ?? active?.basename ?? "",
+          kana: note?.kana ?? "",
+          romaji: note?.romaji ?? "",
+          meaning: note?.meaning ?? "",
+          excludePath: note?.path,
+        });
+      },
+    });
+
+    this.addCommand({
+      id: "quick-create-note",
+      name: "Create Convention-Compliant Japanese Note",
+      callback: () => this.bridge.openQuickCreateModal(),
+    });
+
+    this.addCommand({
+      id: "rescan-vault",
+      name: "Rescan Japanese Vault Index",
+      callback: async () => {
+        await this.rescanVault();
+        new Notice(
+          `Jisho Graph indexed ${this.scanner.index.getStudyNotes().length} study notes.`,
+        );
+      },
+    });
+  }
+
+  async rescanVault(): Promise<void> {
+    await this.scanner.scanAll();
+    this.updateStatusBar();
+  }
+
+  private updateStatusBar(): void {
+    if (!this.statusBarEl) return;
+    const vocab = this.scanner.index.getVocabCount();
+    const kanji = this.scanner.index.getKanjiNoteCount();
+    const counts = computeStudyCounts(
+      this.scanner.index.getStudyNotes(),
+      this.settings.srs,
+    );
+    const due = counts.dueRec + counts.dueProd;
+    this.statusBarEl.setText(`辞書: ${vocab}v · ${kanji}漢 · ${due} due`);
+  }
+
+  private async activateView(viewType: string) {
+    const existing = this.app.workspace.getLeavesOfType(viewType);
+    const leaf = existing[0] ?? this.app.workspace.getLeaf(true);
+    await leaf.setViewState({ type: viewType, active: true });
+    await this.app.workspace.revealLeaf(leaf);
+    return leaf;
+  }
+
+  private createBridge(): JishoPluginBridge {
+    return {
+      getSettings: () => this.settings,
+      getIndex: () => this.scanner.index,
+      onIndexChange: (cb) => this.scanner.onChange(cb),
+
+      openNote: async (path, split = false) => {
+        const file = this.scanner.getFileByPath(path);
+        if (!file) {
+          new Notice(`Note not found: ${path}`);
+          return;
+        }
+        const leaf = this.app.workspace.getLeaf(split ? "split" : false);
+        await leaf.openFile(file);
+      },
+
+      openStudyView: async (initialMode: StudyMode = "mixed") => {
+        const leaf = await this.activateView(VIEW_TYPE_STUDY);
+        if (leaf.view instanceof JishoStudyItemView) {
+          leaf.view.setInitialMode(initialMode);
+        }
+      },
+
+      openFrequencyView: async () => {
+        await this.activateView(VIEW_TYPE_FREQUENCY);
+      },
+
+      openLinterView: async () => {
+        await this.activateView(VIEW_TYPE_LINTER);
+      },
+
+      openTextAnalyzerView: async (tab: "conversation" | "coverage" = "conversation") => {
+        const leaf = await this.activateView(VIEW_TYPE_TEXT_ANALYZER);
+        if (leaf.view instanceof JishoTextAnalyzerItemView) {
+          leaf.view.setInitialTab(tab);
+        }
+      },
+
+      openPromptModal: (prefill?: PromptModalPrefill) => {
+        new JishoPromptObsidianModal(this.app, this.bridge, prefill).open();
+      },
+
+      openQuickCreateModal: (prefill?: QuickCreatePrefill) => {
+        new JishoQuickCreateObsidianModal(this.app, this.bridge, prefill).open();
+      },
+
+      openSettingsTab: () => {
+        const appWithSetting = this.app as unknown as {
+          setting?: { open: () => void; openTabById: (id: string) => void };
+        };
+        appWithSetting.setting?.open();
+        appWithSetting.setting?.openTabById(this.manifest.id);
+      },
+
+      renderMarkdown: async (markdown, container, sourcePath) => {
+        await MarkdownRenderer.render(this.app, markdown, container, sourcePath, this);
+      },
+
+      recordCardReview: async (
+        note: JishoNote,
+        direction: CardDirection,
+        rating: SrsRatingName,
+        durationMs?: number,
+      ) => {
+        const file = this.scanner.getFileByPath(note.path);
+        if (!file) return;
+
+        const now = new Date();
+        const prevTrack = direction === "rec" ? note.rec : note.prod;
+        const outcome = reviewTrack(prevTrack, rating, this.settings.srs, now);
+
+        const nextRec = direction === "rec" ? outcome.track : note.rec;
+        const nextProd = direction === "prod" ? outcome.track : note.prod;
+        const nextStatus = deriveStatusFromTracks(note.status, nextRec, nextProd);
+
+        const patch: Record<string, unknown> = {
+          ...serializeSrsTrack(direction, outcome.track),
+          jg_status: nextStatus,
+        };
+        if (!note.rawFrontmatter.jg_type && note.type) {
+          patch.jg_type = note.type;
+        }
+
+        await applyFrontmatterPatch(this.app, file, patch);
+        await this.dataManager.appendRevlog({
+          ts: now.toISOString(),
+          path: note.path,
+          jp: note.primaryJp,
+          direction,
+          rating,
+          prevInterval: outcome.prevInterval,
+          nextInterval: outcome.nextInterval,
+          stability: outcome.track.stability,
+          difficulty: outcome.track.difficulty,
+          durationMs,
+        });
+        await this.scanner.scanFile(file);
+      },
+
+      loadRevlog: () => this.dataManager.loadRevlog(),
+
+      speakJapanese: (text: string) => {
+        if (!text.trim() || typeof window === "undefined" || !("speechSynthesis" in window)) {
+          return;
+        }
+        try {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.lang = "ja-JP";
+          window.speechSynthesis.speak(utterance);
+        } catch {
+          // Ignore TTS errors on platforms without Japanese voices
+        }
+      },
+
+      getTopicNotes: () => this.scanner.getTopicNotes(),
+      getConnectedPaths: (topicPath) => this.scanner.getConnectedPaths(topicPath),
+
+      applyFix: async (issue: LintIssue) => {
+        await applyLintFix(this.app, issue);
+        await this.rescanVault();
+      },
+
+      applyBatchFixes: async (issues, onProgress) => {
+        const res = await applyBatchLintFixes(this.app, issues, onProgress);
+        await this.rescanVault();
+        return res;
+      },
+
+      loadFrequencyDataset: async (datasetId?: string) => {
+        const id = datasetId || this.settings.activeDatasetId;
+        const config: FrequencyDatasetConfig | null =
+          this.settings.frequencyDatasets.find((d) => d.id === id) ??
+          this.settings.frequencyDatasets[0] ??
+          null;
+
+        if (!config) {
+          return { config: null, entries: [], error: "No frequency dataset configured." };
+        }
+
+        const file = this.app.vault.getAbstractFileByPath(config.path);
+        if (!(file instanceof TFile)) {
+          return {
+            config,
+            entries: [],
+            error: `Dataset file not found in vault: "${config.path}". Check the path in Jisho Graph Settings.`,
+          };
+        }
+
+        const csvText = await this.app.vault.cachedRead(file);
+        const entries: FrequencyEntry[] = parseFrequencyCsv(csvText, config);
+        return { config, entries };
+      },
+
+      getFrequencyRankMap: async () => {
+        const map = new Map<string, number>();
+        const loaded = await this.bridge.loadFrequencyDataset();
+        for (const e of loaded.entries) {
+          if (!map.has(e.word)) map.set(e.word, e.rank);
+          if (e.kana && !map.has(e.kana)) map.set(e.kana, e.rank);
+        }
+        return map;
+      },
+
+      createNote: async (input: CreateStudyNoteInput) => {
+        const file = await createStudyNote(this.app, this.settings, input);
+        await this.scanner.scanFile(file);
+        return file.path;
+      },
+
+      getActiveNoteText: async () => {
+        const file = this.app.workspace.getActiveFile();
+        if (!file) return null;
+        const text = await this.app.vault.read(file);
+        return { path: file.path, text };
+      },
+
+      getTokenizer: () => this.dataManager.getTokenizer(this.settings.nlp.useKuromoji),
+      isDictionaryInstalled: () => this.dataManager.isDictionaryInstalled(),
+
+      applyConversationUpdates: async (items: ConversationUpdateItem[]) => {
+        const now = new Date();
+        let count = 0;
+
+        for (const item of items) {
+          const file = this.scanner.getFileByPath(item.note.path);
+          if (!file) continue;
+
+          const latestNote = this.scanner.index.getByPath(item.note.path) ?? item.note;
+          const prevTrack =
+            item.direction === "rec" ? latestNote.rec : latestNote.prod;
+          const outcome = applyConversationReview(
+            prevTrack,
+            item.direction,
+            item.mode,
+            this.settings.srs,
+            now,
+          );
+
+          const nextRec = item.direction === "rec" ? outcome.track : latestNote.rec;
+          const nextProd = item.direction === "prod" ? outcome.track : latestNote.prod;
+          const nextStatus = deriveStatusFromTracks(latestNote.status, nextRec, nextProd);
+
+          const patch: Record<string, unknown> = {
+            ...serializeSrsTrack(item.direction, outcome.track),
+            jg_status: nextStatus,
+          };
+          if (!latestNote.rawFrontmatter.jg_type && latestNote.type) {
+            patch.jg_type = latestNote.type;
+          }
+
+          await applyFrontmatterPatch(this.app, file, patch);
+          await this.dataManager.appendRevlog({
+            ts: now.toISOString(),
+            path: latestNote.path,
+            jp: latestNote.primaryJp,
+            direction: item.direction,
+            rating: outcome.track.lastResult ?? "passive_seen",
+            prevInterval: outcome.prevInterval,
+            nextInterval: outcome.nextInterval,
+            stability: outcome.track.stability,
+            difficulty: outcome.track.difficulty,
+          });
+          await this.scanner.scanFile(file);
+          count++;
+        }
+
+        return count;
+      },
+
+      loadCustomPromptTemplate: async (templateId: string) => {
+        const folder = this.settings.llm.promptTemplatesFolder.replace(/\/+$/, "");
+        if (!folder) return null;
+        const candidates = [
+          `${folder}/jisho_${templateId}.md`,
+          `${folder}/${templateId}.md`,
+        ];
+        for (const path of candidates) {
+          const file = this.app.vault.getAbstractFileByPath(path);
+          if (file instanceof TFile) {
+            const content = await this.app.vault.cachedRead(file);
+            // Only treat as override if it contains template placeholders ({{...}})
+            if (/\{\{\w+\}\}/.test(content)) {
+              return content;
+            }
+          }
+        }
+        return null;
+      },
+
+      runLocalLlm: (prompt, systemPrompt) =>
+        runChatCompletion(this.settings.llm, prompt, systemPrompt),
+
+      notify: (message: string) => {
+        new Notice(message);
+      },
+    };
+  }
+
+  async loadSettings(): Promise<void> {
+    const saved = (await this.loadData()) as Partial<JishoPluginSettings> | null;
+    this.settings = {
+      ...structuredClone(DEFAULT_SETTINGS),
+      ...saved,
+      srs: { ...DEFAULT_SETTINGS.srs, ...(saved?.srs ?? {}) },
+      llm: { ...DEFAULT_SETTINGS.llm, ...(saved?.llm ?? {}) },
+      nlp: { ...DEFAULT_SETTINGS.nlp, ...(saved?.nlp ?? {}) },
+      folderMappings: saved?.folderMappings ?? structuredClone(DEFAULT_SETTINGS.folderMappings),
+      frequencyDatasets:
+        saved?.frequencyDatasets ?? structuredClone(DEFAULT_SETTINGS.frequencyDatasets),
+    };
+  }
+
+  async saveSettings(): Promise<void> {
+    await this.saveData(this.settings);
+  }
+}
