@@ -1,5 +1,10 @@
 import { toHiragana, toKatakana, toRomaji } from "wanakana";
-import type { FolderMapping, JishoNoteType, JishoStatus } from "../types";
+import type {
+  FolderMapping,
+  JishoNoteType,
+  JishoPluginSettings,
+  JishoStatus,
+} from "../types";
 
 const KANJI_CHAR_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/g;
 const HAS_KANJI_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/;
@@ -309,4 +314,46 @@ export function formatConventionFilename(opts: {
     return `${romaji} - ${kana} - ${jp}.md`;
   }
   return `${romaji} - ${jp}.md`;
+}
+
+function normalizeSubtypeForFolder(subtype: string): string {
+  const lower = subtype.trim().toLowerCase();
+  if (lower === "godan-verb" || lower === "ichidan-verb" || lower === "suru-verb") {
+    return "verb";
+  }
+  if (lower === "i-adjective" || lower === "na-adjective") {
+    return "adjective";
+  }
+  return lower;
+}
+
+/**
+ * Pick the best destination subfolder for a newly created note based strictly
+ * on its type and subtype (never routing into a legacy "To Learn" folder, since
+ * learning state is tracked via `jg_status: to_learn`).
+ */
+export function resolveDefaultFolder(
+  settings: Pick<JishoPluginSettings, "folderMappings">,
+  type: JishoNoteType,
+  subtype?: string,
+): string {
+  const categoryMappings = settings.folderMappings.filter(
+    (m) => m.defaultStatus !== "to_learn",
+  );
+
+  if (subtype) {
+    const exact = categoryMappings.find(
+      (m) => m.type === type && m.subtype === subtype,
+    );
+    if (exact) return exact.folder;
+
+    const normalized = normalizeSubtypeForFolder(subtype);
+    const byCategory = categoryMappings.find(
+      (m) => m.type === type && m.subtype === normalized,
+    );
+    if (byCategory) return byCategory.folder;
+  }
+
+  const byType = categoryMappings.find((m) => m.type === type);
+  return byType?.folder ?? "Vocabulary/Nouns";
 }

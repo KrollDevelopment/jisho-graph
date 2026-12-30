@@ -36,8 +36,7 @@
     resolveDefaultFolder(
       settings,
       init?.type ?? "vocab",
-      init?.subtype,
-      init?.status === "to_learn",
+      (init?.type ?? "vocab") === "vocab" ? (init?.subtype ?? "noun") : init?.subtype,
     ),
   );
   let creating = $state(false);
@@ -58,7 +57,6 @@
       settings,
       type,
       type === "vocab" ? subtype : undefined,
-      status === "to_learn",
     );
   }
 
@@ -151,7 +149,7 @@
 
     <div class="jg-field">
       <label for="jg-c-status">Status (`jg_status`)</label>
-      <select id="jg-c-status" class="jg-select" bind:value={status} onchange={syncFolderFromType}>
+      <select id="jg-c-status" class="jg-select" bind:value={status}>
         <option value="learning">learning</option>
         <option value="to_learn">to_learn</option>
         <option value="familiar">familiar</option>

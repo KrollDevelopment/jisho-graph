@@ -3,7 +3,10 @@ import type { JishoNoteType, JishoPluginSettings, JishoStatus } from "../core/ty
 import {
   formatConventionFilename,
   kanaToRomajiSafe,
+  resolveDefaultFolder,
 } from "../core/schema/filenameParser";
+
+export { resolveDefaultFolder };
 
 export interface CreateStudyNoteInput {
   type: JishoNoteType;
@@ -93,27 +96,4 @@ export async function createStudyNote(
 
   const content = `${yamlBlock}${bodyLines.join("\n")}\n`;
   return app.vault.create(fullPath, content);
-}
-
-/**
- * Pick a sensible default subfolder for a given note type / subtype based on settings.
- */
-export function resolveDefaultFolder(
-  settings: JishoPluginSettings,
-  type: JishoNoteType,
-  subtype?: string,
-  toLearn = false,
-): string {
-  if (toLearn) {
-    const toLearnMapping = settings.folderMappings.find((m) => m.defaultStatus === "to_learn");
-    if (toLearnMapping) return toLearnMapping.folder;
-  }
-  if (subtype) {
-    const exact = settings.folderMappings.find(
-      (m) => m.type === type && m.subtype === subtype,
-    );
-    if (exact) return exact.folder;
-  }
-  const byType = settings.folderMappings.find((m) => m.type === type);
-  return byType?.folder ?? "Vocabulary/Nouns";
 }

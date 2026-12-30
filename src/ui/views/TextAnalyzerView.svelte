@@ -286,7 +286,6 @@
           settings,
           "vocab",
           cand.suggestedSubtype,
-          true,
         );
         await bridge.createNote({
           type: "vocab",
@@ -305,7 +304,7 @@
       recSelectedNewVocab = new Set();
       bridge.notify(
         createdCount > 0
-          ? `Added ${createdCount} new vocab note(s) to To Learn.`
+          ? `Added ${createdCount} new vocab note(s) (status: to_learn).`
           : "All selected words are already in your vault.",
       );
     } finally {
@@ -318,7 +317,7 @@
     recBatchCreating = true;
     try {
       const settings = bridge.getSettings();
-      const folder = resolveDefaultFolder(settings, "kanji", undefined, false);
+      const folder = resolveDefaultFolder(settings, "kanji");
       let createdCount = 0;
       for (const cand of recResult.suggestedKanji) {
         if (!recSelectedNewKanji.has(cand.kanji)) continue;
