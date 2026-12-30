@@ -1,16 +1,23 @@
 import { ItemView, type WorkspaceLeaf } from "obsidian";
 import { mount, unmount } from "svelte";
-import type { JishoPluginBridge, TextAnalyzerTab } from "../context";
+import type {
+  JishoPluginBridge,
+  StudyLaunchFilter,
+  TextAnalyzerTab,
+} from "../context";
+import type { GraphGroupingMode } from "../../core/types";
 import type { StudyMode } from "../../core/srs/queueBuilder";
 import DashboardView from "./DashboardView.svelte";
 import StudyView from "./StudyView.svelte";
 import FrequencyGridView from "./FrequencyGridView.svelte";
+import HealthGraphView from "./HealthGraphView.svelte";
 import LinterView from "./LinterView.svelte";
 import TextAnalyzerView from "./TextAnalyzerView.svelte";
 
 export const VIEW_TYPE_DASHBOARD = "jisho-graph-dashboard";
 export const VIEW_TYPE_STUDY = "jisho-graph-study";
 export const VIEW_TYPE_FREQUENCY = "jisho-graph-frequency";
+export const VIEW_TYPE_HEALTH_GRAPH = "jisho-graph-health-graph";
 export const VIEW_TYPE_LINTER = "jisho-graph-linter";
 export const VIEW_TYPE_TEXT_ANALYZER = "jisho-graph-text-analyzer";
 
@@ -56,6 +63,7 @@ export class JishoDashboardItemView extends BaseSvelteView {
 
 export class JishoStudyItemView extends BaseSvelteView {
   private initialMode: StudyMode = "mixed";
+  private initialFilter: StudyLaunchFilter | undefined;
 
   override getViewType(): string {
     return VIEW_TYPE_STUDY;
@@ -66,8 +74,9 @@ export class JishoStudyItemView extends BaseSvelteView {
   override getIcon(): string {
     return "graduation-cap";
   }
-  setInitialMode(mode: StudyMode): void {
+  setInitialMode(mode: StudyMode, filter?: StudyLaunchFilter): void {
     this.initialMode = mode;
+    this.initialFilter = filter;
     if (this.component) {
       this.unmountComponent();
       void this.onOpen();
@@ -80,8 +89,40 @@ export class JishoStudyItemView extends BaseSvelteView {
       props: {
         bridge: this.bridge,
         initialMode: this.initialMode,
+        initialFilter: this.initialFilter,
         isViewActive: () =>
           this.app.workspace.getActiveViewOfType(JishoStudyItemView) === this,
+      },
+    });
+  }
+}
+
+export class JishoHealthGraphItemView extends BaseSvelteView {
+  private initialGrouping: GraphGroupingMode = "subject_folders";
+
+  override getViewType(): string {
+    return VIEW_TYPE_HEALTH_GRAPH;
+  }
+  override getDisplayText(): string {
+    return "Knowledge Health Map";
+  }
+  override getIcon(): string {
+    return "sparkles";
+  }
+  setInitialGrouping(grouping: GraphGroupingMode): void {
+    this.initialGrouping = grouping;
+    if (this.component) {
+      this.unmountComponent();
+      void this.onOpen();
+    }
+  }
+  override async onOpen(): Promise<void> {
+    this.contentEl.empty();
+    this.component = mount(HealthGraphView, {
+      target: this.contentEl,
+      props: {
+        bridge: this.bridge,
+        initialGrouping: this.initialGrouping,
       },
     });
   }

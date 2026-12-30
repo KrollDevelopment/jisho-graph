@@ -1,4 +1,19 @@
-import type { FrequencyDatasetConfig, FrequencyEntry } from "../types";
+import type { FrequencyDatasetConfig, FrequencyEntry, JlptLevel } from "../types";
+
+export function normalizeJlptLevel(raw: string | undefined): JlptLevel | undefined {
+  if (!raw) return undefined;
+  const upper = raw.trim().toUpperCase();
+  if (!upper) return undefined;
+  const match = upper.match(/N?([1-5])\b/);
+  if (match?.[1]) {
+    return `N${match[1]}` as JlptLevel;
+  }
+  const tagMatch = upper.match(/JLPT[_-]?N?([1-5])/);
+  if (tagMatch?.[1]) {
+    return `N${tagMatch[1]}` as JlptLevel;
+  }
+  return undefined;
+}
 
 /**
  * Zero-dependency RFC-4180 CSV parser supporting quoted fields,
@@ -71,6 +86,7 @@ export function parseFrequencyCsv(
   const wordIdx = colIndex(config.wordCol);
   const kanaIdx = colIndex(config.kanaCol);
   const meaningIdx = colIndex(config.meaningCol);
+  const jlptIdx = colIndex(config.jlptCol);
   const furiganaIdx = colIndex(config.furiganaCol);
   const sentJpIdx = colIndex(config.sentenceJpCol);
   const sentEnIdx = colIndex(config.sentenceEnCol);
@@ -86,12 +102,14 @@ export function parseFrequencyCsv(
 
     const rawRank = rankIdx >= 0 ? Number.parseInt((r[rankIdx] ?? "").trim(), 10) : i;
     const rank = Number.isFinite(rawRank) ? rawRank : i;
+    const jlpt = jlptIdx >= 0 ? normalizeJlptLevel(r[jlptIdx]) : undefined;
 
     entries.push({
       rank,
       word,
       kana: kanaIdx >= 0 ? (r[kanaIdx] ?? "").trim() : "",
       meaning: meaningIdx >= 0 ? (r[meaningIdx] ?? "").trim() : "",
+      jlpt,
       furigana: furiganaIdx >= 0 ? (r[furiganaIdx] ?? "").trim() || undefined : undefined,
       sentenceJp: sentJpIdx >= 0 ? (r[sentJpIdx] ?? "").trim() || undefined : undefined,
       sentenceEn: sentEnIdx >= 0 ? (r[sentEnIdx] ?? "").trim() || undefined : undefined,

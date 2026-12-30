@@ -126,6 +126,9 @@
         <strong>Quick Workbenches</strong>
       </div>
       <div class="jg-col">
+        <button class="jg-btn jg-btn-primary" onclick={() => bridge.openHealthGraphView("subject_folders")}>
+          Knowledge Health Map (Folders / Topics / JLPT / Frequency)
+        </button>
         <button class="jg-btn" onclick={() => bridge.openFrequencyView()}>
           Visual Frequency Grid (Netflix / Custom CSV)
         </button>

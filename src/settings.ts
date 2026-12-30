@@ -1,6 +1,7 @@
 import { Notice, PluginSettingTab, Setting, type App } from "obsidian";
 import type JishoGraphPlugin from "./main";
 import { LLM_PRESETS, fetchAvailableModels } from "./obsidian/llmClient";
+import { BUILTIN_REMOTE_DATASETS } from "./core/frequency/datasetBuilder";
 
 export class JishoGraphSettingTab extends PluginSettingTab {
   plugin: JishoGraphPlugin;
@@ -142,22 +143,107 @@ export class JishoGraphSettingTab extends PluginSettingTab {
           }),
       );
 
-    // === 3. Frequency Dataset ===
-    containerEl.createEl("h3", { text: "Visual Vocabulary Frequency List" });
-    const primaryDataset = this.plugin.settings.frequencyDatasets[0];
-    if (primaryDataset) {
+    // === 3. Frequency & JLPT Datasets ===
+    containerEl.createEl("h3", { text: "JLPT & Frequency CSV Datasets" });
+
+    for (const builtin of BUILTIN_REMOTE_DATASETS) {
+      const existing = this.plugin.settings.frequencyDatasets.find(
+        (d) => d.id === builtin.id,
+      );
+      const installed =
+        Boolean(existing) &&
+        Boolean(this.app.vault.getAbstractFileByPath(existing!.path));
+
       new Setting(containerEl)
-        .setName("Primary CSV dataset path")
-        .setDesc("Vault-relative path to your frequency CSV (e.g. Japanese/Scripts/netflix_frequency.csv).")
-        .addText((text) =>
-          text
-            .setValue(primaryDataset.path)
-            .onChange(async (value) => {
-              primaryDataset.path = value.trim();
-              await this.plugin.saveSettings();
+        .setName(builtin.name)
+        .setDesc(`${builtin.description} Source: ${builtin.sourceLabel}`)
+        .addButton((btn) =>
+          btn
+            .setButtonText(installed ? "Re-download CSV" : "Download to Vault")
+            .setCta()
+            .onClick(async () => {
+              btn.setDisabled(true);
+              btn.setButtonText("Downloading...");
+              try {
+                const res = await this.plugin.downloadDataset(builtin.id, (status) => {
+                  btn.setButtonText(status);
+                });
+                new Notice(
+                  `Jisho Graph: Saved ${res.entryCount} entries to ${res.path}`,
+                );
+                this.display();
+              } catch (err) {
+                new Notice(
+                  `Dataset download failed: ${err instanceof Error ? err.message : String(err)}`,
+                );
+                btn.setDisabled(false);
+                btn.setButtonText("Retry Download");
+              }
             }),
         );
     }
+
+    for (let idx = 0; idx < this.plugin.settings.frequencyDatasets.length; idx++) {
+      const ds = this.plugin.settings.frequencyDatasets[idx]!;
+      new Setting(containerEl)
+        .setName(`Dataset: ${ds.name}`)
+        .setDesc(
+          `ID: ${ds.id} · Columns: word="${ds.wordCol}", kana="${ds.kanaCol}", meaning="${ds.meaningCol}"${ds.jlptCol ? `, jlpt="${ds.jlptCol}"` : ""}`,
+        )
+        .addText((text) =>
+          text
+            .setPlaceholder("Japanese/Datasets/list.csv")
+            .setValue(ds.path)
+            .onChange(async (value) => {
+              ds.path = value.trim();
+              await this.plugin.saveSettings();
+            }),
+        )
+        .addExtraButton((btn) =>
+          btn
+            .setIcon("trash")
+            .setTooltip("Remove dataset")
+            .onClick(async () => {
+              if (this.plugin.settings.frequencyDatasets.length <= 1) {
+                new Notice("Keep at least one dataset entry configured.");
+                return;
+              }
+              this.plugin.settings.frequencyDatasets.splice(idx, 1);
+              if (this.plugin.settings.activeDatasetId === ds.id) {
+                this.plugin.settings.activeDatasetId =
+                  this.plugin.settings.frequencyDatasets[0]?.id ?? "";
+              }
+              await this.plugin.saveSettings();
+              this.display();
+            }),
+        );
+    }
+
+    new Setting(containerEl)
+      .setName("Add custom CSV dataset")
+      .setDesc(
+        "Adds a custom frequency or JLPT CSV entry (expected columns: rank, word, kana, meaning, optional jlpt).",
+      )
+      .addButton((btn) =>
+        btn.setButtonText("+ Add Custom Dataset").onClick(async () => {
+          const nextNum = this.plugin.settings.frequencyDatasets.length + 1;
+          const root = this.plugin.settings.japaneseRoot.replace(/\/+$/, "");
+          const prefix = root ? `${root}/Datasets` : "Datasets";
+          this.plugin.settings.frequencyDatasets.push({
+            id: `custom-${nextNum}`,
+            name: `Custom List ${nextNum}`,
+            path: `${prefix}/custom_${nextNum}.csv`,
+            rankCol: "rank",
+            wordCol: "word",
+            kanaCol: "kana",
+            meaningCol: "meaning",
+            jlptCol: "jlpt",
+            limit: 5000,
+          });
+          await this.plugin.saveSettings();
+          this.display();
+        }),
+      );
 
     // === 4. Offline Japanese Morphological Analyzer (Kuromoji IPADIC) ===
     containerEl.createEl("h3", { text: "Japanese NLP / Morphological Lemmatizer" });

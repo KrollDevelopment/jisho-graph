@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { toHiragana } from "wanakana";
-  import type { JishoPluginBridge } from "../context";
+  import type { JishoPluginBridge, StudyLaunchFilter } from "../context";
   import type { SrsRatingName, StudyQueueItem } from "../../core/types";
   import { buildStudyQueue, type StudyMode } from "../../core/srs/queueBuilder";
   import { previewRatings } from "../../core/srs/fsrsEngine";
@@ -10,15 +10,21 @@
   let {
     bridge,
     initialMode = "mixed",
+    initialFilter,
     isViewActive = () => true,
   }: {
     bridge: JishoPluginBridge;
     initialMode?: StudyMode;
+    initialFilter?: StudyLaunchFilter;
     isViewActive?: () => boolean;
   } = $props();
 
   let mode = $state<StudyMode>(untrack(() => initialMode));
-  let selectedTopicPath = $state<string>("");
+  let selectedTopicPath = $state<string>(untrack(() => initialFilter?.topicPath ?? ""));
+  let customPaths = $state<Set<string> | null>(
+    untrack(() => (initialFilter?.paths ? new Set(initialFilter.paths) : null)),
+  );
+  let customFilterLabel = $state<string>(untrack(() => initialFilter?.label ?? ""));
   let includeNew = $state(true);
 
   let queue = $state<StudyQueueItem[]>([]);
@@ -72,9 +78,11 @@
 
   function rebuildQueue() {
     const notes = bridge.getIndex().getStudyNotes();
-    const linkedPaths = selectedTopicPath
-      ? bridge.getConnectedPaths(selectedTopicPath)
-      : undefined;
+    const linkedPaths = customPaths
+      ? customPaths
+      : selectedTopicPath
+        ? bridge.getConnectedPaths(selectedTopicPath)
+        : undefined;
 
     queue = buildStudyQueue(notes, settings.srs, {
       mode,
@@ -87,6 +95,12 @@
     showHint = false;
     typedAnswer = "";
     cardStartTime = Date.now();
+  }
+
+  function clearCustomFilter() {
+    customPaths = null;
+    customFilterLabel = "";
+    rebuildQueue();
   }
 
   onMount(() => {
@@ -237,13 +251,32 @@
             class="jg-select"
             aria-label="Topic Filter"
             bind:value={selectedTopicPath}
-            onchange={rebuildQueue}
+            onchange={() => {
+              customPaths = null;
+              customFilterLabel = "";
+              rebuildQueue();
+            }}
           >
             <option value="">All Topics</option>
             {#each topics as t (t.path)}
               <option value={t.path}>{t.title} ({t.linkedStudyCount})</option>
             {/each}
           </select>
+
+          {#if customPaths}
+            <span class="jg-pill jg-pill-info">
+              Cluster: {customFilterLabel || `${customPaths.size} notes`}
+              <button
+                type="button"
+                class="jg-link"
+                style="margin-left: 4px; color: inherit; font-weight: 700;"
+                title="Clear cluster filter"
+                onclick={clearCustomFilter}
+              >
+                ×
+              </button>
+            </span>
+          {/if}
 
           <label class="jg-row jg-muted" style="gap: 4px; cursor: pointer;">
             <input type="checkbox" bind:checked={includeNew} onchange={rebuildQueue} />

@@ -4,6 +4,7 @@ import {
   type CardDirection,
   type FrequencyDatasetConfig,
   type FrequencyEntry,
+  type GraphGroupingMode,
   type JishoNote,
   type JishoPluginSettings,
   type LintIssue,
@@ -28,6 +29,8 @@ import {
 } from "./obsidian/frontmatterWriter";
 import { createStudyNote, type CreateStudyNoteInput } from "./obsidian/noteCreator";
 import { PluginDataManager } from "./obsidian/dictManager";
+import { downloadBuiltinDataset } from "./obsidian/datasetDownloader";
+import type { BuiltinDatasetKind } from "./core/frequency/datasetBuilder";
 import { runChatCompletion } from "./obsidian/llmClient";
 import { JishoGraphSettingTab } from "./settings";
 import type {
@@ -35,16 +38,19 @@ import type {
   JishoPluginBridge,
   PromptModalPrefill,
   QuickCreatePrefill,
+  StudyLaunchFilter,
   TextAnalyzerTab,
 } from "./ui/context";
 import {
   JishoDashboardItemView,
   JishoFrequencyItemView,
+  JishoHealthGraphItemView,
   JishoLinterItemView,
   JishoStudyItemView,
   JishoTextAnalyzerItemView,
   VIEW_TYPE_DASHBOARD,
   VIEW_TYPE_FREQUENCY,
+  VIEW_TYPE_HEALTH_GRAPH,
   VIEW_TYPE_LINTER,
   VIEW_TYPE_STUDY,
   VIEW_TYPE_TEXT_ANALYZER,
@@ -54,6 +60,7 @@ import {
   JishoQuickCreateObsidianModal,
 } from "./ui/modals/ObsidianModals";
 import { createGridCodeblockProcessor } from "./ui/codeblocks/gridCodeblock";
+import { createHealthCodeblockProcessor } from "./ui/codeblocks/healthCodeblock";
 
 export default class JishoGraphPlugin extends Plugin {
   settings: JishoPluginSettings = structuredClone(DEFAULT_SETTINGS);
@@ -84,6 +91,10 @@ export default class JishoGraphPlugin extends Plugin {
       (leaf) => new JishoFrequencyItemView(leaf, this.bridge),
     );
     this.registerView(
+      VIEW_TYPE_HEALTH_GRAPH,
+      (leaf) => new JishoHealthGraphItemView(leaf, this.bridge),
+    );
+    this.registerView(
       VIEW_TYPE_LINTER,
       (leaf) => new JishoLinterItemView(leaf, this.bridge),
     );
@@ -92,10 +103,14 @@ export default class JishoGraphPlugin extends Plugin {
       (leaf) => new JishoTextAnalyzerItemView(leaf, this.bridge),
     );
 
-    // Live Markdown codeblock: ```jisho-grid```
+    // Live Markdown codeblocks: ```jisho-grid``` and ```jisho-health```
     this.registerMarkdownCodeBlockProcessor(
       "jisho-grid",
       createGridCodeblockProcessor(this.bridge),
+    );
+    this.registerMarkdownCodeBlockProcessor(
+      "jisho-health",
+      createHealthCodeblockProcessor(this.bridge),
     );
 
     // Ribbon & Status Bar
@@ -216,6 +231,12 @@ export default class JishoGraphPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "open-health-graph",
+      name: "Open Japanese Knowledge Health Map",
+      callback: () => void this.bridge.openHealthGraphView("subject_folders"),
+    });
+
+    this.addCommand({
       id: "open-linter",
       name: "Open Vault Linter & Frontmatter Repair",
       callback: () => void this.activateView(VIEW_TYPE_LINTER),
@@ -321,15 +342,25 @@ export default class JishoGraphPlugin extends Plugin {
         await leaf.openFile(file);
       },
 
-      openStudyView: async (initialMode: StudyMode = "mixed") => {
+      openStudyView: async (
+        initialMode: StudyMode = "mixed",
+        filter?: StudyLaunchFilter,
+      ) => {
         const leaf = await this.activateView(VIEW_TYPE_STUDY);
         if (leaf.view instanceof JishoStudyItemView) {
-          leaf.view.setInitialMode(initialMode);
+          leaf.view.setInitialMode(initialMode, filter);
         }
       },
 
       openFrequencyView: async () => {
         await this.activateView(VIEW_TYPE_FREQUENCY);
+      },
+
+      openHealthGraphView: async (initialGrouping: GraphGroupingMode = "subject_folders") => {
+        const leaf = await this.activateView(VIEW_TYPE_HEALTH_GRAPH);
+        if (leaf.view instanceof JishoHealthGraphItemView) {
+          leaf.view.setInitialGrouping(initialGrouping);
+        }
       },
 
       openLinterView: async () => {
@@ -490,6 +521,9 @@ export default class JishoGraphPlugin extends Plugin {
         return map;
       },
 
+      downloadBuiltinDataset: (kind, onProgress) =>
+        this.downloadDataset(kind, onProgress),
+
       createNote: async (input: CreateStudyNoteInput) => {
         const file = await createStudyNote(this.app, this.settings, input);
         await this.scanner.scanFile(file);
@@ -608,6 +642,20 @@ export default class JishoGraphPlugin extends Plugin {
         new Notice(message);
       },
     };
+  }
+
+  async downloadDataset(
+    kind: BuiltinDatasetKind,
+    onProgress?: (status: string) => void,
+  ) {
+    const res = await downloadBuiltinDataset(
+      this.app,
+      this.settings,
+      kind,
+      onProgress,
+    );
+    await this.saveSettings();
+    return res;
   }
 
   async loadSettings(): Promise<void> {

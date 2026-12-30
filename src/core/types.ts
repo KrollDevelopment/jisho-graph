@@ -97,6 +97,7 @@ export interface FrequencyDatasetConfig {
   wordCol: string;
   kanaCol: string;
   meaningCol: string;
+  jlptCol?: string;
   furiganaCol?: string;
   sentenceJpCol?: string;
   sentenceEnCol?: string;
@@ -182,6 +183,7 @@ export interface FrequencyEntry {
   word: string;
   kana: string;
   meaning: string;
+  jlpt?: JlptLevel;
   furigana?: string;
   sentenceJp?: string;
   sentenceEn?: string;
@@ -332,6 +334,99 @@ export interface StudyQueueItem {
   isOverdue: boolean;
   dueDate?: string;
   priority: number;
+}
+
+export type HealthLens = "overall" | "rec" | "prod" | "gap";
+
+export type GraphGroupingMode =
+  | "subject_folders"
+  | "subject_topics"
+  | "subject_tags"
+  | "jlpt"
+  | "frequency"
+  | "ai_embeddings"
+  | "ai_classifier";
+
+export type GraphLayoutMode = "constellation" | "radial";
+
+export type HealthBand =
+  | "radiant"
+  | "healthy"
+  | "fading"
+  | "dim"
+  | "unlearned"
+  | "missing";
+
+export interface NodeHealthMetrics {
+  /** Normalized visual brightness / health in [0, 1] */
+  score: number;
+  /** Glow halo intensity in [0, 1] */
+  glow: number;
+  recScore: number;
+  prodScore: number;
+  recRetrievability: number;
+  prodRetrievability: number;
+  daysSinceRefresh: number | null;
+  isOverdue: boolean;
+  band: HealthBand;
+  colorHex: string;
+}
+
+export interface KnowledgeGraphCluster {
+  id: string;
+  label: string;
+  order: number;
+  avgHealth: number;
+  knownCount: number;
+  radiantCount: number;
+  healthyCount: number;
+  fadingCount: number;
+  dimCount: number;
+  unlearnedCount: number;
+  missingCount: number;
+  totalCount: number;
+  /** Vault paths of study notes in this cluster (used for Study-from-Cluster) */
+  studyNotePaths: string[];
+  /** Optional topic note path when grouped by Topic/MOC */
+  topicPath?: string;
+}
+
+export interface KnowledgeGraphNode {
+  id: string;
+  clusterId: string;
+  label: string;
+  kana: string;
+  meaning: string;
+  noteType: JishoNoteType | "missing";
+  status: JishoStatus | "missing";
+  note?: JishoNote;
+  frequencyEntry?: FrequencyEntry;
+  jlpt?: JlptLevel;
+  freqRank?: number;
+  isFreeWin: boolean;
+  health: NodeHealthMetrics;
+  /** Importance weight for subtle node sizing (1..2.2) */
+  weight: number;
+}
+
+export type KnowledgeGraphEdgeKind = "wikilink" | "kanji";
+
+export interface KnowledgeGraphEdge {
+  source: string;
+  target: string;
+  kind: KnowledgeGraphEdgeKind;
+}
+
+export interface KnowledgeGraphData {
+  grouping: GraphGroupingMode;
+  lens: HealthLens;
+  clusters: KnowledgeGraphCluster[];
+  nodes: KnowledgeGraphNode[];
+  edges: KnowledgeGraphEdge[];
+  overallHealth: number;
+  bandCounts: Record<HealthBand, number>;
+  /** Informational banner (e.g., for AI stub providers or missing JLPT CSV) */
+  notice?: string;
 }
 
 export const DEFAULT_FOLDER_MAPPINGS: FolderMapping[] = [

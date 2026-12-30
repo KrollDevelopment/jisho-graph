@@ -2,6 +2,7 @@ import type {
   CardDirection,
   FrequencyDatasetConfig,
   FrequencyEntry,
+  GraphGroupingMode,
   JishoNote,
   JishoNoteType,
   JishoPluginSettings,
@@ -16,10 +17,21 @@ import type { PassiveUpdateMode } from "../core/srs/fsrsEngine";
 import type { JapaneseTokenizer } from "../core/nlp/tokenizer";
 import type { BatchFixResult } from "../obsidian/frontmatterWriter";
 import type { CreateStudyNoteInput } from "../obsidian/noteCreator";
+import type { BuiltinDatasetKind } from "../core/frequency/datasetBuilder";
+import type { DatasetDownloadResult } from "../obsidian/datasetDownloader";
 
 export type GridColorMode = "presence" | "mastery" | "prod_gap";
 
 export type TextAnalyzerTab = "recognition" | "conversation" | "coverage";
+
+export interface StudyLaunchFilter {
+  /** Restrict study deck to an explicit set of note paths (e.g. a graph cluster) */
+  paths?: Set<string>;
+  /** Human-readable badge shown in StudyView (e.g. "JLPT N5" or "Verbs") */
+  label?: string;
+  /** Optional topic note path */
+  topicPath?: string;
+}
 
 export interface QuickCreatePrefill {
   type?: JishoNoteType;
@@ -58,8 +70,9 @@ export interface JishoPluginBridge {
 
   // Navigation & Views
   openNote(path: string, split?: boolean): Promise<void>;
-  openStudyView(initialMode?: StudyMode): Promise<void>;
+  openStudyView(initialMode?: StudyMode, filter?: StudyLaunchFilter): Promise<void>;
   openFrequencyView(): Promise<void>;
+  openHealthGraphView(initialGrouping?: GraphGroupingMode): Promise<void>;
   openLinterView(): Promise<void>;
   openTextAnalyzerView(tab?: TextAnalyzerTab): Promise<void>;
   openPromptModal(prefill?: PromptModalPrefill): void;
@@ -98,6 +111,10 @@ export interface JishoPluginBridge {
   }>;
   getFrequencyRankMap(): Promise<Map<string, number>>;
   getFrequencyEntryMap(): Promise<Map<string, FrequencyEntry>>;
+  downloadBuiltinDataset(
+    kind: BuiltinDatasetKind,
+    onProgress?: (status: string) => void,
+  ): Promise<DatasetDownloadResult>;
 
   // Note creation
   createNote(input: CreateStudyNoteInput): Promise<string>;
