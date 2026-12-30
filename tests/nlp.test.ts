@@ -3,13 +3,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
 import { promisify } from "node:util";
-import { DEFAULT_SETTINGS } from "../src/core/types";
+import { DEFAULT_SETTINGS, type FrequencyEntry } from "../src/core/types";
 import { buildJishoNote } from "../src/core/schema/frontmatter";
 import { VaultIndex } from "../src/core/index/vaultIndex";
 import { KuromojiTokenizer } from "../src/core/nlp/kuromojiTokenizer";
 import { analyzeConversation } from "../src/core/nlp/conversationParser";
+import { analyzeRecognitionText } from "../src/core/nlp/recognitionParser";
 import { analyzeTextCoverage } from "../src/core/nlp/coverageAnalyzer";
 import { extractCleanStudyText } from "../src/core/nlp/subtitleParser";
+import { SegmenterFallbackTokenizer } from "../src/core/nlp/tokenizer";
 
 const gunzip = promisify(zlib.gunzip);
 
@@ -154,5 +156,131 @@ type: conversation_summary
     expect(report.topUnknownWords.some((u) => u.lemma === "細胞" || u.lemma === "血液")).toBe(
       true,
     );
+  });
+
+  it("parses Japanese articles/books/subtitles for Recognition updates and prioritized new note suggestions", async () => {
+    const tokenizer = await createTestKuromoji();
+    const index = createSampleIndex();
+    index.upsert(
+      buildJishoNote(
+        {
+          path: "Japanese/Vocabulary/Kanji/関.md",
+          relPath: "Vocabulary/Kanji/関.md",
+          filename: "関.md",
+          folder: "Vocabulary/Kanji",
+          frontmatter: {
+            jg_type: "kanji",
+            jg_jp: "関",
+            jg_meaning: "connection, barrier",
+            jg_status: "known",
+          },
+          bodyText: "connection, barrier",
+          tags: [],
+          outgoingLinks: [],
+        },
+        DEFAULT_SETTINGS,
+      ),
+    );
+
+    const freqEntryMap = new Map<string, FrequencyEntry>([
+      [
+        "細胞",
+        {
+          rank: 420,
+          word: "細胞",
+          kana: "さいぼう",
+          meaning: "cell (biology)",
+        },
+      ],
+      [
+        "関心",
+        {
+          rank: 850,
+          word: "関心",
+          kana: "かんしん",
+          meaning: "interest, concern",
+        },
+      ],
+    ]);
+
+    const articleText = `---
+title: Reading Notes
+---
+昨日、映画を見ました！とても面白かったです。
+その映画は心に残りました。
+新しい細胞の研究について話しました。細胞は大事です。
+科学への関心が高まりました。`;
+
+    const res = await analyzeRecognitionText(articleText, index, tokenizer, {
+      freqEntryMap,
+    });
+
+    // Matched existing vault notes
+    const matchedJp = res.matchedNotes.map((m) => m.note.primaryJp);
+    expect(matchedJp).toContain("映画");
+    expect(matchedJp).toContain("見る");
+    expect(matchedJp).toContain("面白い");
+    expect(matchedJp).toContain("心");
+    expect(matchedJp).toContain("残る");
+    expect(matchedJp).toContain("話す");
+    // Particle は must not falsely match noun 葉 (leaf)
+    expect(matchedJp).not.toContain("葉");
+
+    const eiga = res.matchedNotes.find((m) => m.note.primaryJp === "映画");
+    expect(eiga?.occurrences).toBe(2);
+    expect(eiga?.sampleQuotes.length).toBeGreaterThanOrEqual(1);
+
+    // Constituent kanji notes already in vault (映, 画, 関) tracked separately
+    const matchedKanji = res.matchedKanjiNotes.map((m) => m.note.primaryJp);
+    expect(matchedKanji).toContain("映");
+    expect(matchedKanji).toContain("画");
+    expect(matchedKanji).toContain("関");
+
+    // Suggested new vocabulary notes with subtype, frequency rank, meaning, and Free Win flag
+    const saibou = res.suggestedVocab.find((v) => v.lemma === "細胞");
+    expect(saibou).toBeDefined();
+    expect(saibou?.count).toBe(2);
+    expect(saibou?.suggestedSubtype).toBe("noun");
+    expect(saibou?.freqRank).toBe(420);
+    expect(saibou?.meaning).toBe("cell (biology)");
+    expect(saibou?.sampleQuote).toContain("細胞");
+
+    const kanshin = res.suggestedVocab.find((v) => v.lemma === "関心");
+    expect(kanshin).toBeDefined();
+    expect(kanshin?.isFreeWin).toBe(true);
+    expect(kanshin?.knownKanjiCount).toBe(2);
+    expect(kanshin?.totalKanjiCount).toBe(2);
+    expect(kanshin?.meaning).toBe("interest, concern");
+
+    // Suggested new kanji notes for kanji missing from the vault (e.g. 細, 胞)
+    const missingKanji = res.suggestedKanji.map((k) => k.kanji);
+    expect(missingKanji).toContain("細");
+    expect(missingKanji).toContain("胞");
+    expect(missingKanji).not.toContain("映");
+    expect(missingKanji).not.toContain("画");
+    expect(missingKanji).not.toContain("心");
+  });
+
+  it("handles .srt video subtitles and Intl.Segmenter fallback in Recognition parser", async () => {
+    const fallbackTokenizer = new SegmenterFallbackTokenizer();
+    const index = createSampleIndex();
+
+    const srt = `1
+00:00:01,000 --> 00:00:03,000
+映画は面白いです。
+
+2
+00:00:04,000 --> 00:00:06,000
+図書館に行きました。
+`;
+
+    const res = await analyzeRecognitionText(srt, index, fallbackTokenizer, {
+      filename: "video.srt",
+    });
+
+    expect(res.sentenceCount).toBe(2);
+    expect(res.matchedNotes.some((m) => m.note.primaryJp === "映画")).toBe(true);
+    expect(res.suggestedVocab.some((v) => v.lemma === "図書館")).toBe(true);
+    expect(res.suggestedKanji.some((k) => k.kanji === "図")).toBe(true);
   });
 });

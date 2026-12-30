@@ -244,6 +244,43 @@ export interface UnknownWordCandidate {
   isFreeWin: boolean;
 }
 
+export interface RecognitionMatch {
+  note: JishoNote;
+  occurrences: number;
+  surfaceForms: string[];
+  sampleQuotes: string[];
+}
+
+export interface SuggestedVocabCandidate extends UnknownWordCandidate {
+  posDetail?: string;
+  suggestedSubtype: string;
+  surfaceForms: string[];
+  meaning?: string;
+  knownKanjiCount: number;
+  totalKanjiCount: number;
+  priorityScore: number;
+  reasons: string[];
+}
+
+export interface SuggestedKanjiCandidate {
+  kanji: string;
+  occurrences: number;
+  wordsInText: string[];
+  sampleQuote?: string;
+}
+
+export interface RecognitionAnalysisResult {
+  sentenceCount: number;
+  contentTokens: number;
+  knownContentTokens: number;
+  coveragePct: number;
+  matchedNotes: RecognitionMatch[];
+  matchedKanjiNotes: RecognitionMatch[];
+  suggestedVocab: SuggestedVocabCandidate[];
+  suggestedKanji: SuggestedKanjiCandidate[];
+  tokenizerName: string;
+}
+
 export interface CoverageSegment {
   surface: string;
   lemma: string;

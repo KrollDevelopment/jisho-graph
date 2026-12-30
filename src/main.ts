@@ -35,6 +35,7 @@ import type {
   JishoPluginBridge,
   PromptModalPrefill,
   QuickCreatePrefill,
+  TextAnalyzerTab,
 } from "./ui/context";
 import {
   JishoDashboardItemView,
@@ -221,6 +222,12 @@ export default class JishoGraphPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "analyze-recognition",
+      name: "Parse Recognition Text (Videos / Articles / Books) to Update Notes",
+      callback: () => void this.bridge.openTextAnalyzerView("recognition"),
+    });
+
+    this.addCommand({
       id: "analyze-conversation",
       name: "Parse Conversation Text to Update Review Dates",
       callback: () => void this.bridge.openTextAnalyzerView("conversation"),
@@ -329,7 +336,7 @@ export default class JishoGraphPlugin extends Plugin {
         await this.activateView(VIEW_TYPE_LINTER);
       },
 
-      openTextAnalyzerView: async (tab: "conversation" | "coverage" = "conversation") => {
+      openTextAnalyzerView: async (tab: TextAnalyzerTab = "recognition") => {
         const leaf = await this.activateView(VIEW_TYPE_TEXT_ANALYZER);
         if (leaf.view instanceof JishoTextAnalyzerItemView) {
           leaf.view.setInitialTab(tab);
@@ -469,6 +476,16 @@ export default class JishoGraphPlugin extends Plugin {
         for (const e of loaded.entries) {
           if (!map.has(e.word)) map.set(e.word, e.rank);
           if (e.kana && !map.has(e.kana)) map.set(e.kana, e.rank);
+        }
+        return map;
+      },
+
+      getFrequencyEntryMap: async () => {
+        const map = new Map<string, FrequencyEntry>();
+        const loaded = await this.bridge.loadFrequencyDataset();
+        for (const e of loaded.entries) {
+          if (!map.has(e.word)) map.set(e.word, e);
+          if (e.kana && !map.has(e.kana)) map.set(e.kana, e);
         }
         return map;
       },

@@ -132,6 +132,9 @@
         <button class="jg-btn" onclick={() => bridge.openLinterView()}>
           Vault Linter & Frontmatter Repair ({summary.withJgFm}/{summary.total} initialized)
         </button>
+        <button class="jg-btn" onclick={() => bridge.openTextAnalyzerView("recognition")}>
+          Recognition Parser (Videos / Articles / Books)
+        </button>
         <button class="jg-btn" onclick={() => bridge.openTextAnalyzerView("conversation")}>
           Conversation Parser (Auto-Update Review Dates)
         </button>

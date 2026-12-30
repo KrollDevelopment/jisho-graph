@@ -1,6 +1,6 @@
 import { ItemView, type WorkspaceLeaf } from "obsidian";
 import { mount, unmount } from "svelte";
-import type { JishoPluginBridge } from "../context";
+import type { JishoPluginBridge, TextAnalyzerTab } from "../context";
 import type { StudyMode } from "../../core/srs/queueBuilder";
 import DashboardView from "./DashboardView.svelte";
 import StudyView from "./StudyView.svelte";
@@ -126,7 +126,7 @@ export class JishoLinterItemView extends BaseSvelteView {
 }
 
 export class JishoTextAnalyzerItemView extends BaseSvelteView {
-  private initialTab: "conversation" | "coverage" = "conversation";
+  private initialTab: TextAnalyzerTab = "recognition";
 
   override getViewType(): string {
     return VIEW_TYPE_TEXT_ANALYZER;
@@ -137,7 +137,7 @@ export class JishoTextAnalyzerItemView extends BaseSvelteView {
   override getIcon(): string {
     return "file-search";
   }
-  setInitialTab(tab: "conversation" | "coverage"): void {
+  setInitialTab(tab: TextAnalyzerTab): void {
     this.initialTab = tab;
     if (this.component) {
       this.unmountComponent();

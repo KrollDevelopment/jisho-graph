@@ -19,6 +19,8 @@ import type { CreateStudyNoteInput } from "../obsidian/noteCreator";
 
 export type GridColorMode = "presence" | "mastery" | "prod_gap";
 
+export type TextAnalyzerTab = "recognition" | "conversation" | "coverage";
+
 export interface QuickCreatePrefill {
   type?: JishoNoteType;
   subtype?: string;
@@ -59,7 +61,7 @@ export interface JishoPluginBridge {
   openStudyView(initialMode?: StudyMode): Promise<void>;
   openFrequencyView(): Promise<void>;
   openLinterView(): Promise<void>;
-  openTextAnalyzerView(tab?: "conversation" | "coverage"): Promise<void>;
+  openTextAnalyzerView(tab?: TextAnalyzerTab): Promise<void>;
   openPromptModal(prefill?: PromptModalPrefill): void;
   openQuickCreateModal(prefill?: QuickCreatePrefill): void;
   openSettingsTab(): void;
@@ -95,6 +97,7 @@ export interface JishoPluginBridge {
     error?: string;
   }>;
   getFrequencyRankMap(): Promise<Map<string, number>>;
+  getFrequencyEntryMap(): Promise<Map<string, FrequencyEntry>>;
 
   // Note creation
   createNote(input: CreateStudyNoteInput): Promise<string>;

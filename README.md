@@ -14,8 +14,9 @@ A local-first, graph-aware **Obsidian** plugin for studying Japanese directly in
 4. **Interactive Visual Vocabulary Lists & Frequency Grids**:
    - Live replacement for static frequency scripts (works out of the box with `netflix_frequency.csv` and custom CSVs).
    - Toggleable color modes (**SRS Mastery Heatmap**, **Vault Presence**, **Production Gap**), **Free-Win** highlighting (missing words whose constituent kanji you already know), High-Leverage Kanji ranking, and embeddable live ` ```jisho-grid``` ` Markdown codeblocks.
-5. **Japanese NLP, Conversation Review Updater, Difficulty Scorer & LLM Prompts**:
+5. **Japanese NLP, Recognition & Conversation Review Updaters, Difficulty Scorer & LLM Prompts**:
    - Offline morphological lemmatization via **Kuromoji IPADIC** (with `Intl.Segmenter` fallback).
+   - **Recognition Parser**: Paste Japanese text from videos (`.srt` / `.ass` / `.txt`), articles, or books (or load the active note) to apply one-click `rec` (`JP → EN`) SRS updates to existing vault notes (with optional constituent Kanji note updates) and get prioritized suggestions for new Vocabulary (with corpus meanings, Free Win badges, and batch `+ To Learn` creation) and Kanji notes.
    - **Conversation Parser**: Speaker-aware parsing (`User` → `prod`, `AI`/Partner → `rec`) with automatic `Advice and Corrections` flagging and one-click SRS updates.
    - **Media / Text Comprehensibility Analyzer**: Paste text or load `.srt` / `.ass` / `.txt` subtitle files to compute running word %, unique lemma %, kanji %, **"+N words to reach 95%"**, and an inline color-coded annotated reader.
    - **Prompt Generator**: Copy-to-clipboard + direct local **oMLX (`http://localhost:8000/v1`)** / Ollama / LM Studio OpenAI-compatible support for Conversation Practice, Graph-Grounded `nihongo_connecto`, and i+1 Graded Stories.
