@@ -31,7 +31,9 @@ pnpm test
 pnpm build
 ```
 
-To auto-deploy builds into your Obsidian Testing vault on save, create `.env` from `.env.example`:
+Production builds output `main.js`, `styles.css`, and `manifest.json` to `dist/`.
+
+To auto-deploy dev builds into your Obsidian Testing vault on save, create `.env` from `.env.example`:
 
 ```bash
 OBSIDIAN_PLUGIN_DIR=/Users/chriskroll/Obsidian/Testing/.obsidian/plugins/jisho-graph

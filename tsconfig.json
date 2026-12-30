@@ -19,5 +19,5 @@
     "types": ["node", "vitest/globals"]
   },
   "include": ["src/**/*.ts", "src/**/*.svelte", "tests/**/*.ts"],
-  "exclude": ["node_modules", "main.js"]
+  "exclude": ["node_modules", "dist", "main.js"]
 }

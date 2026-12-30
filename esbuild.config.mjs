@@ -28,12 +28,15 @@ Source: https://github.com/chriskroll/jisho-graph
 */`;
 
 const prod = process.argv[2] === "production";
+const outDir = path.resolve("dist");
 const deployDir = process.env.OBSIDIAN_PLUGIN_DIR?.trim();
 
 function combineCssAndDeploy() {
+  fs.mkdirSync(outDir, { recursive: true });
+
   const baseCssPath = path.resolve("src/styles/base.css");
-  const bundledCssPath = path.resolve("main.css");
-  const outCssPath = path.resolve("styles.css");
+  const bundledCssPath = path.join(outDir, "main.css");
+  const outCssPath = path.join(outDir, "styles.css");
 
   const chunks = [];
   if (fs.existsSync(baseCssPath)) {
@@ -45,10 +48,15 @@ function combineCssAndDeploy() {
   }
   fs.writeFileSync(outCssPath, chunks.join("\n\n"), "utf8");
 
-  if (deployDir) {
+  const manifestSrc = path.resolve("manifest.json");
+  if (fs.existsSync(manifestSrc)) {
+    fs.copyFileSync(manifestSrc, path.join(outDir, "manifest.json"));
+  }
+
+  if (!prod && deployDir) {
     fs.mkdirSync(deployDir, { recursive: true });
     for (const filename of ["main.js", "manifest.json", "styles.css"]) {
-      const src = path.resolve(filename);
+      const src = path.join(outDir, filename);
       if (fs.existsSync(src)) {
         fs.copyFileSync(src, path.join(deployDir, filename));
       }
@@ -57,7 +65,7 @@ function combineCssAndDeploy() {
     if (!fs.existsSync(hotReloadPath)) {
       fs.writeFileSync(hotReloadPath, "", "utf8");
     }
-    console.log(`[jisho-graph] Deployed build to ${deployDir}`);
+    console.log(`[jisho-graph] Deployed dev build to ${deployDir}`);
   }
 }
 
@@ -149,7 +157,7 @@ const postBuildPlugin = {
 const context = await esbuild.context({
   banner: { js: banner },
   entryPoints: { main: "src/main.ts" },
-  outdir: ".",
+  outdir: outDir,
   bundle: true,
   platform: "browser",
   format: "cjs",
