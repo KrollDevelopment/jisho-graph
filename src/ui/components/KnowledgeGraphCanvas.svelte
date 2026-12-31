@@ -161,7 +161,7 @@
     const bh = Math.max(80, b.maxY - b.minY);
     const availW = Math.max(120, width - padding * 2);
     const availH = Math.max(120, viewportHeight - padding * 2);
-    scale = Math.max(0.12, Math.min(2.4, Math.min(availW / bw, availH / bh)));
+    scale = Math.max(MIN_SCALE, Math.min(2.4, Math.min(availW / bw, availH / bh)));
     const midX = (b.minX + b.maxX) / 2;
     const midY = (b.minY + b.maxY) / 2;
     tx = width / 2 - midX * scale;
@@ -498,33 +498,40 @@
       ctx.textBaseline = "middle";
       const occupied: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
 
-      // Prioritize focused, neighbor, and brightest nodes for collision-free labels
-      const labelCandidates = Array.from(layout.nodes.values())
-        .map((p) => ({ p, node: nodeMap.get(p.id)! }))
-        .filter((x) => Boolean(x.node))
-        .filter(({ p, node }) => {
-          if (p.id === selectedNodeId || p.id === hoveredNode?.id) return true;
-          if (activeNeighbors?.has(p.id)) return true;
-          if (!showDetailedLabels) return false;
-          if (scale < 1.35 && node.health.band === "missing") return false;
-          return true;
-        })
-        .sort((a, b) => {
-          const prio = (id: string, score: number) =>
-            (id === selectedNodeId || id === hoveredNode?.id ? 10 : 0) +
-            (activeNeighbors?.has(id) ? 5 : 0) +
-            score;
-          return prio(b.p.id, b.node.health.score) - prio(a.p.id, a.node.health.score);
-        });
-
-      let drawn = 0;
-      const maxLabels = compact ? 40 : 120;
-      for (const { p, node } of labelCandidates) {
-        if (drawn >= maxLabels) break;
+      // Viewport-cull first, then prioritize focused, neighbor, and brightest nodes for collision-free labels
+      const labelCandidates: Array<{
+        p: PositionedNode;
+        node: KnowledgeGraphNode;
+        sp: { x: number; y: number };
+      }> = [];
+      for (const p of layout.nodes.values()) {
+        const node = nodeMap.get(p.id);
+        if (!node) continue;
+        const isFocused = p.id === selectedNodeId || p.id === hoveredNode?.id;
+        const isNeighbor = Boolean(activeNeighbors?.has(p.id));
+        if (!isFocused && !isNeighbor) {
+          if (!showDetailedLabels) continue;
+          if (scale < 1.35 && node.health.band === "missing") continue;
+        }
         const sp = worldToScreen(p.x, p.y);
         if (sp.x < -10 || sp.x > width + 10 || sp.y < -10 || sp.y > viewportHeight + 10) {
           continue;
         }
+        labelCandidates.push({ p, node, sp });
+      }
+
+      labelCandidates.sort((a, b) => {
+        const prio = (id: string, score: number) =>
+          (id === selectedNodeId || id === hoveredNode?.id ? 10 : 0) +
+          (activeNeighbors?.has(id) ? 5 : 0) +
+          score;
+        return prio(b.p.id, b.node.health.score) - prio(a.p.id, a.node.health.score);
+      });
+
+      let drawn = 0;
+      const maxLabels = compact ? 40 : 120;
+      for (const { p, node, sp } of labelCandidates) {
+        if (drawn >= maxLabels) break;
         const lx = sp.x + Math.max(4, p.radius * scale) + 5;
         const ly = sp.y;
         const tw = ctx.measureText(node.label).width;

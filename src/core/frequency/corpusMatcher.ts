@@ -58,6 +58,37 @@ export function classifyNoteMasteryTier(
   return "learning";
 }
 
+/**
+ * Lightweight corpus-to-vault matching (without band aggregation or kanji leverage ranking).
+ * Ideal for high-frequency interactive views such as the Knowledge Health Map.
+ */
+export function matchCorpusEntries(
+  entries: FrequencyEntry[],
+  index: VaultIndex,
+  now: Date = new Date(),
+): FrequencyMatch[] {
+  const matches: FrequencyMatch[] = [];
+  for (const entry of entries) {
+    const matched = index.findWordMatch(entry.word, entry.kana, {
+      allowKanjiFallback: entry.word.length === 1,
+    });
+    const kanjiInfo = evaluateKanjiKnowledge(entry.word, index);
+    const tier = classifyNoteMasteryTier(matched?.note, now);
+
+    matches.push({
+      entry,
+      known: Boolean(matched),
+      note: matched?.note,
+      matchType: matched?.matchType,
+      tier,
+      isFreeWin: !matched && kanjiInfo.isFreeWin,
+      knownKanjiCount: kanjiInfo.knownKanjiCount,
+      totalKanjiCount: kanjiInfo.totalKanjiCount,
+    });
+  }
+  return matches;
+}
+
 export function analyzeCorpusAgainstVault(
   entries: FrequencyEntry[],
   index: VaultIndex,
@@ -72,36 +103,19 @@ export function analyzeCorpusAgainstVault(
     overdue: 0,
   };
 
-  const matches: FrequencyMatch[] = [];
+  const matches = matchCorpusEntries(entries, index, now);
   const missingEntries: FrequencyEntry[] = [];
   let knownCount = 0;
   let freeWinCount = 0;
 
-  for (const entry of entries) {
-    const matched = index.findWordMatch(entry.word, entry.kana, {
-      allowKanjiFallback: entry.word.length === 1,
-    });
-    const kanjiInfo = evaluateKanjiKnowledge(entry.word, index);
-    const tier = classifyNoteMasteryTier(matched?.note, now);
-    tierCounts[tier]++;
-
-    if (matched) {
+  for (const m of matches) {
+    tierCounts[m.tier]++;
+    if (m.known) {
       knownCount++;
     } else {
-      missingEntries.push(entry);
-      if (kanjiInfo.isFreeWin) freeWinCount++;
+      missingEntries.push(m.entry);
+      if (m.isFreeWin) freeWinCount++;
     }
-
-    matches.push({
-      entry,
-      known: Boolean(matched),
-      note: matched?.note,
-      matchType: matched?.matchType,
-      tier,
-      isFreeWin: !matched && kanjiInfo.isFreeWin,
-      knownKanjiCount: kanjiInfo.knownKanjiCount,
-      totalKanjiCount: kanjiInfo.totalKanjiCount,
-    });
   }
 
   const bandLimits = [100, 250, 500, 1000].filter(

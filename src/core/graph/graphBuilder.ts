@@ -1,5 +1,6 @@
 import type {
   FrequencyEntry,
+  FrequencyMatch,
   GraphGroupingMode,
   HealthBand,
   HealthLens,
@@ -13,8 +14,9 @@ import type {
   SrsSettings,
 } from "../types";
 import type { VaultIndex } from "../index/vaultIndex";
-import { analyzeCorpusAgainstVault } from "../frequency/corpusMatcher";
+import { matchCorpusEntries } from "../frequency/corpusMatcher";
 import { normalizeToHiragana } from "../schema/filenameParser";
+import { createScheduler } from "../srs/fsrsEngine";
 import {
   computeMissingNodeHealth,
   computeNoteHealth,
@@ -42,6 +44,8 @@ export interface BuildKnowledgeGraphOptions {
   searchQuery?: string;
   topicConnections?: TopicConnectionInfo[];
   datasetEntries?: FrequencyEntry[];
+  /** Optional pre-matched corpus entries (avoids re-running vault lookup on search/filter changes) */
+  corpusMatches?: FrequencyMatch[];
   datasetName?: string;
   /** Optional custom grouping provider override (for AI embeddings / classifier plugins) */
   customProvider?: GroupingProvider;
@@ -139,6 +143,7 @@ export function buildKnowledgeGraph(
   options: BuildKnowledgeGraphOptions,
 ): KnowledgeGraphData {
   const now = options.now ?? new Date();
+  const scheduler = createScheduler(options.srsSettings);
   const includeMissing = options.includeMissing ?? true;
   const includeWikilinks = options.includeWikilinks ?? true;
   const includeKanjiLinks = options.includeKanjiLinks ?? true;
@@ -164,7 +169,13 @@ export function buildKnowledgeGraph(
   ) => {
     if (notePathToNodeId.has(note.path)) return;
     const id = `note:${note.path}`;
-    const health = computeNoteHealth(note, options.lens, options.srsSettings, now);
+    const health = computeNoteHealth(
+      note,
+      options.lens,
+      options.srsSettings,
+      now,
+      scheduler,
+    );
     const freqRank = extra?.freqRank ?? note.freqRank;
     const node: KnowledgeGraphNode = {
       id,
@@ -188,13 +199,14 @@ export function buildKnowledgeGraph(
   };
 
   if (options.grouping === "frequency") {
-    const entries = options.datasetEntries ?? [];
-    if (entries.length === 0) {
+    const matches =
+      options.corpusMatches ??
+      matchCorpusEntries(options.datasetEntries ?? [], index, now);
+    if (matches.length === 0) {
       notice =
         "No frequency dataset entries loaded. Select or download a frequency CSV in Settings or above.";
     } else {
-      const analysis = analyzeCorpusAgainstVault(entries, index, now);
-      for (const m of analysis.matches) {
+      for (const m of matches) {
         if (!m.note && !includeMissing) continue;
         if (m.note && options.noteTypes && m.note.type && !options.noteTypes.has(m.note.type)) {
           continue;
@@ -236,12 +248,17 @@ export function buildKnowledgeGraph(
       }
     }
   } else if (options.grouping === "jlpt") {
-    const entriesWithJlpt = (options.datasetEntries ?? []).filter((e) => Boolean(e.jlpt));
+    const jlptMatches = options.corpusMatches
+      ? options.corpusMatches.filter((m) => Boolean(m.entry.jlpt))
+      : matchCorpusEntries(
+          (options.datasetEntries ?? []).filter((e) => Boolean(e.jlpt)),
+          index,
+          now,
+        );
 
     // Pre-create N5..N1 clusters when we have JLPT CSV data so progression order is crisp
-    if (entriesWithJlpt.length > 0) {
-      const analysis = analyzeCorpusAgainstVault(entriesWithJlpt, index, now);
-      for (const m of analysis.matches) {
+    if (jlptMatches.length > 0) {
+      for (const m of jlptMatches) {
         const level = m.entry.jlpt ?? m.note?.jlpt;
         if (!level) continue;
         if (!m.note && !includeMissing) continue;
@@ -304,7 +321,7 @@ export function buildKnowledgeGraph(
           JLPT_ORDER[note.jlpt],
         );
         pushNoteNode(note, cluster, { jlpt: note.jlpt });
-      } else if (entriesWithJlpt.length === 0) {
+      } else if (jlptMatches.length === 0) {
         const cluster = getOrCreateCluster(
           clusterMap,
           "jlpt:unassigned",
@@ -315,10 +332,10 @@ export function buildKnowledgeGraph(
       }
     }
 
-    if (entriesWithJlpt.length === 0 && !anyVaultJlpt) {
+    if (jlptMatches.length === 0 && !anyVaultJlpt) {
       notice =
         "No JLPT CSV dataset loaded and no notes have jg_jlpt set. Click 'Download JLPT N5–N1 CSV' above to populate all five JLPT levels.";
-    } else if (entriesWithJlpt.length === 0) {
+    } else if (jlptMatches.length === 0) {
       notice =
         "Showing vault notes with jg_jlpt frontmatter. Download the JLPT N5–N1 CSV above to map unlearned JLPT vocabulary too.";
     }
