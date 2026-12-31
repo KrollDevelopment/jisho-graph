@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "../src/core/types";
-import { parseFrequencyCsv } from "../src/core/frequency/csvParser";
+import {
+  buildFrequencyEntryMap,
+  buildFrequencyRankMap,
+  parseFrequencyCsv,
+} from "../src/core/frequency/csvParser";
 import { analyzeCorpusAgainstVault } from "../src/core/frequency/corpusMatcher";
 import { buildJishoNote } from "../src/core/schema/frontmatter";
 import { VaultIndex } from "../src/core/index/vaultIndex";
@@ -100,5 +104,24 @@ describe("Frequency CSV parser & mastery grid corpus matcher", () => {
     expect(analysis.matches[2]!.isFreeWin).toBe(false);
     // 結 and 婚 are missing kanji from 結婚
     expect(analysis.highLeverageKanji.map((k) => k.kanji)).toEqual(["結", "婚"]);
+  });
+
+  it("prioritizes exact word matches over earlier homophones' kana readings in frequency maps", () => {
+    const entries = [
+      { rank: 10, word: "射る", kana: "いる", meaning: "to shoot (an arrow)" },
+      { rank: 25, word: "いる", kana: "いる", meaning: "to exist (animate)" },
+      { rank: 40, word: "橋", kana: "はし", meaning: "bridge" },
+    ];
+
+    const entryMap = buildFrequencyEntryMap(entries);
+    expect(entryMap.get("射る")?.meaning).toBe("to shoot (an arrow)");
+    expect(entryMap.get("いる")?.meaning).toBe("to exist (animate)");
+    expect(entryMap.get("いる")?.rank).toBe(25);
+    expect(entryMap.get("はし")?.meaning).toBe("bridge");
+
+    const rankMap = buildFrequencyRankMap(entries);
+    expect(rankMap.get("射る")).toBe(10);
+    expect(rankMap.get("いる")).toBe(25);
+    expect(rankMap.get("はし")).toBe(40);
   });
 });

@@ -28,7 +28,11 @@ import {
   reviewTrack,
 } from "./core/srs/fsrsEngine";
 import { computeStudyCounts, type StudyMode } from "./core/srs/queueBuilder";
-import { parseFrequencyCsv } from "./core/frequency/csvParser";
+import {
+  buildFrequencyEntryMap,
+  buildFrequencyRankMap,
+  parseFrequencyCsv,
+} from "./core/frequency/csvParser";
 import { serializeStudyFilter } from "./core/navigation/viewState";
 import { VaultScanner } from "./obsidian/vaultScanner";
 import {
@@ -540,23 +544,13 @@ export default class JishoGraphPlugin extends Plugin {
       },
 
       getFrequencyRankMap: async () => {
-        const map = new Map<string, number>();
         const loaded = await this.bridge.loadFrequencyDataset();
-        for (const e of loaded.entries) {
-          if (!map.has(e.word)) map.set(e.word, e.rank);
-          if (e.kana && !map.has(e.kana)) map.set(e.kana, e.rank);
-        }
-        return map;
+        return buildFrequencyRankMap(loaded.entries);
       },
 
       getFrequencyEntryMap: async () => {
-        const map = new Map<string, FrequencyEntry>();
         const loaded = await this.bridge.loadFrequencyDataset();
-        for (const e of loaded.entries) {
-          if (!map.has(e.word)) map.set(e.word, e);
-          if (e.kana && !map.has(e.kana)) map.set(e.kana, e);
-        }
-        return map;
+        return buildFrequencyEntryMap(loaded.entries);
       },
 
       downloadBuiltinDataset: (kind, onProgress) =>
@@ -625,20 +619,26 @@ export default class JishoGraphPlugin extends Plugin {
         }
 
         const revlogEntries: RevlogEntry[] = [];
-        let updatedTrackCount = 0;
+        const updatedTracks: Array<{ path: string; direction: CardDirection }> = [];
+        const errors: string[] = [];
+        let updatedCount = 0;
 
         try {
           await this.scanner.withSuspendedEvents(async () => {
             try {
               for (const [notePath, noteItems] of grouped) {
                 const file = this.scanner.getFileByPath(notePath);
-                if (!file) continue;
+                if (!file) {
+                  errors.push(`${notePath}: File not found`);
+                  continue;
+                }
 
                 const latestNote = this.scanner.index.getByPath(notePath) ?? noteItems[0]!.note;
                 let nextRec = latestNote.rec;
                 let nextProd = latestNote.prod;
                 const patch: Record<string, unknown> = {};
                 const noteRevlogEntries: RevlogEntry[] = [];
+                const noteTracks: Array<{ path: string; direction: CardDirection }> = [];
 
                 for (const item of noteItems) {
                   const prevTrack = item.direction === "rec" ? nextRec : nextProd;
@@ -653,6 +653,7 @@ export default class JishoGraphPlugin extends Plugin {
                   else nextProd = outcome.track;
 
                   Object.assign(patch, serializeSrsTrack(item.direction, outcome.track));
+                  noteTracks.push({ path: notePath, direction: item.direction });
                   noteRevlogEntries.push({
                     ts: now.toISOString(),
                     path: latestNote.path,
@@ -671,20 +672,38 @@ export default class JishoGraphPlugin extends Plugin {
                   patch.jg_type = latestNote.type;
                 }
 
-                await applyFrontmatterPatch(this.app, file, patch);
-                revlogEntries.push(...noteRevlogEntries);
-                updatedTrackCount += noteRevlogEntries.length;
+                try {
+                  await applyFrontmatterPatch(this.app, file, patch);
+                  revlogEntries.push(...noteRevlogEntries);
+                  updatedTracks.push(...noteTracks);
+                  updatedCount += noteRevlogEntries.length;
+                } catch (err) {
+                  errors.push(
+                    `${notePath}: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
               }
             } finally {
               if (revlogEntries.length > 0) {
-                await this.dataManager.appendRevlogBatch(revlogEntries);
+                try {
+                  await this.dataManager.appendRevlogBatch(revlogEntries);
+                } catch (err) {
+                  errors.push(
+                    `revlog: ${err instanceof Error ? err.message : String(err)}`,
+                  );
+                }
               }
             }
           });
         } finally {
           await this.rescanVault();
         }
-        return updatedTrackCount;
+        return {
+          updatedCount,
+          updatedTracks,
+          failed: errors.length,
+          errors,
+        };
       },
 
       loadCustomPromptTemplate: async (templateId: string) => {

@@ -81,13 +81,40 @@
   let coverageReport = $state<CoverageReport | null>(null);
 
   export function applyEphemeralState(next: TextAnalyzerEphemeralState): void {
-    recText = next.recText ?? "";
-    recSourceLabel = next.recSourceLabel ?? "";
-    convoText = next.convoText ?? "";
-    convoSourceLabel = next.convoSourceLabel ?? "";
-    userSpeakers = next.userSpeakers ?? DEFAULT_USER_SPEAKERS;
-    mediaText = next.mediaText ?? "";
-    mediaFilename = next.mediaFilename ?? "";
+    const nextRecText = next.recText ?? "";
+    const nextRecSourceLabel = next.recSourceLabel ?? "";
+    if (nextRecText !== recText || nextRecSourceLabel !== recSourceLabel) {
+      recResult = null;
+      recSelectedPaths = new Set();
+      recSelectedKanjiPaths = new Set();
+      recSelectedNewVocab = new Set();
+      recSelectedNewKanji = new Set();
+    }
+    recText = nextRecText;
+    recSourceLabel = nextRecSourceLabel;
+
+    const nextConvoText = next.convoText ?? "";
+    const nextConvoSourceLabel = next.convoSourceLabel ?? "";
+    const nextUserSpeakers = next.userSpeakers ?? DEFAULT_USER_SPEAKERS;
+    if (
+      nextConvoText !== convoText ||
+      nextConvoSourceLabel !== convoSourceLabel ||
+      nextUserSpeakers !== userSpeakers
+    ) {
+      convoResult = null;
+      selectedKeys = new Set();
+    }
+    convoText = nextConvoText;
+    convoSourceLabel = nextConvoSourceLabel;
+    userSpeakers = nextUserSpeakers;
+
+    const nextMediaText = next.mediaText ?? "";
+    const nextMediaFilename = next.mediaFilename ?? "";
+    if (nextMediaText !== mediaText || nextMediaFilename !== mediaFilename) {
+      coverageReport = null;
+    }
+    mediaText = nextMediaText;
+    mediaFilename = nextMediaFilename;
   }
 
   $effect(() => {
@@ -311,12 +338,23 @@
           });
         }
       }
-      const updated = await bridge.applyConversationUpdates(items);
-      recSelectedPaths = new Set();
+      const res = await bridge.applyConversationUpdates(items);
+      const updatedPathSet = new Set(res.updatedTracks.map((t) => t.path));
+      recSelectedPaths = new Set(
+        [...recSelectedPaths].filter((p) => !updatedPathSet.has(p)),
+      );
       if (recIncludeKanjiNotes) {
-        recSelectedKanjiPaths = new Set();
+        recSelectedKanjiPaths = new Set(
+          [...recSelectedKanjiPaths].filter((p) => !updatedPathSet.has(p)),
+        );
       }
-      bridge.notify(`Updated Recognition SRS metadata for ${updated} note(s).`);
+      if (res.failed > 0) {
+        bridge.notify(
+          `Updated ${res.updatedCount} note(s); ${res.failed} failed (${res.errors[0]}). Failed note(s) remain selected.`,
+        );
+      } else {
+        bridge.notify(`Updated Recognition SRS metadata for ${res.updatedCount} note(s).`);
+      }
     } catch (err) {
       bridge.notify(`Failed to apply recognition updates: ${formatError(err)}`);
     } finally {
@@ -449,9 +487,20 @@
           mode: effectiveMode,
         });
       }
-      const updated = await bridge.applyConversationUpdates(items);
-      selectedKeys = new Set();
-      bridge.notify(`Updated SRS metadata for ${updated} vocabulary track(s).`);
+      const res = await bridge.applyConversationUpdates(items);
+      const updatedKeySet = new Set(
+        res.updatedTracks.map((t) => `${t.direction}::${t.path}`),
+      );
+      selectedKeys = new Set(
+        [...selectedKeys].filter((k) => !updatedKeySet.has(k)),
+      );
+      if (res.failed > 0) {
+        bridge.notify(
+          `Updated ${res.updatedCount} track(s); ${res.failed} error(s) (${res.errors[0]}). Failed item(s) remain selected.`,
+        );
+      } else {
+        bridge.notify(`Updated SRS metadata for ${res.updatedCount} vocabulary track(s).`);
+      }
     } catch (err) {
       bridge.notify(`Failed to apply conversation updates: ${formatError(err)}`);
     } finally {

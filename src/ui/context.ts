@@ -62,6 +62,13 @@ export interface ConversationUpdateItem {
   mode: PassiveUpdateMode;
 }
 
+export interface BatchConversationUpdateResult {
+  updatedCount: number;
+  updatedTracks: Array<{ path: string; direction: CardDirection }>;
+  failed: number;
+  errors: string[];
+}
+
 export interface JishoPluginBridge {
   getSettings(): JishoPluginSettings;
   getIndex(): VaultIndex;
@@ -123,7 +130,9 @@ export interface JishoPluginBridge {
   getActiveNoteText(): Promise<{ path: string; text: string } | null>;
   getTokenizer(): Promise<JapaneseTokenizer>;
   isDictionaryInstalled(): Promise<boolean>;
-  applyConversationUpdates(items: ConversationUpdateItem[]): Promise<number>;
+  applyConversationUpdates(
+    items: ConversationUpdateItem[],
+  ): Promise<BatchConversationUpdateResult>;
 
   // Prompt templates & Local LLM (oMLX / OpenAI-compatible)
   loadCustomPromptTemplate(templateId: string): Promise<string | null>;

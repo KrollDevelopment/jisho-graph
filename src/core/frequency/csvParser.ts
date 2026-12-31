@@ -127,3 +127,37 @@ export function parseFrequencyCsv(
   }
   return entries;
 }
+
+/**
+ * Build a lookup map from word/kana -> FrequencyEntry where exact `word`
+ * entries always take priority over earlier entries' `kana` readings.
+ */
+export function buildFrequencyEntryMap(
+  entries: readonly FrequencyEntry[],
+): Map<string, FrequencyEntry> {
+  const map = new Map<string, FrequencyEntry>();
+  for (const e of entries) {
+    if (!map.has(e.word)) map.set(e.word, e);
+  }
+  for (const e of entries) {
+    if (e.kana && !map.has(e.kana)) map.set(e.kana, e);
+  }
+  return map;
+}
+
+/**
+ * Build a lookup map from word/kana -> frequency rank where exact `word`
+ * entries always take priority over earlier entries' `kana` readings.
+ */
+export function buildFrequencyRankMap(
+  entries: readonly FrequencyEntry[],
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const e of entries) {
+    if (!map.has(e.word)) map.set(e.word, e.rank);
+  }
+  for (const e of entries) {
+    if (e.kana && !map.has(e.kana)) map.set(e.kana, e.rank);
+  }
+  return map;
+}

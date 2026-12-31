@@ -147,9 +147,10 @@
     }
   }
 
-  async function handleGroupingChange() {
+  async function handleGroupingChange(preferredLayout?: GraphLayoutMode) {
     selectedNodeId = null;
     if (grouping === "jlpt") {
+      layoutMode = preferredLayout ?? "radial";
       // Auto-select a JLPT-capable dataset if configured (preferring jlpt-all)
       const jlptDs = findPreferredJlptDataset(datasets);
       if (jlptDs) {
@@ -161,19 +162,23 @@
         datasetEntries = [];
         datasetLoadError = null;
       }
-      layoutMode = "radial";
     } else if (grouping === "frequency") {
+      layoutMode = preferredLayout ?? "radial";
       const freqDs =
         datasets.find((d) => d.id === selectedDatasetId) ?? datasets[0];
       if (freqDs) {
         selectedDatasetId = freqDs.id;
         await loadSelectedDataset(freqDs.id);
+      } else {
+        datasetLoadSeq++;
+        loadingDataset = false;
+        datasetEntries = [];
+        datasetLoadError = null;
       }
-      layoutMode = "radial";
     } else {
       datasetLoadSeq++;
       loadingDataset = false;
-      layoutMode = "constellation";
+      layoutMode = preferredLayout ?? "constellation";
     }
   }
 
@@ -230,12 +235,7 @@
         selectedDatasetId = explicitId;
         void loadSelectedDataset(explicitId);
       } else {
-        const preservedLayout = initialState?.layoutMode;
-        void handleGroupingChange().then(() => {
-          if (preservedLayout) {
-            layoutMode = preservedLayout;
-          }
-        });
+        void handleGroupingChange(initialState?.layoutMode);
       }
     }
     return bridge.onIndexChange(() => {
@@ -384,7 +384,7 @@
         class="jg-select"
         aria-label="Grouping Mode"
         bind:value={grouping}
-        onchange={handleGroupingChange}
+        onchange={() => void handleGroupingChange()}
       >
         <option value="subject_folders">Subject: Folders (Default)</option>
         <option value="subject_topics">Subject: Topic / MOC Notes</option>

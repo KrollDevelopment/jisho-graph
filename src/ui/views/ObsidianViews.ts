@@ -402,10 +402,10 @@ export class JishoTextAnalyzerItemView extends BaseSvelteView<TextAnalyzerViewSt
 
   override setEphemeralState(state: unknown): void {
     super.setEphemeralState(state);
-    const rawDraft =
-      state && typeof state === "object" && "draft" in state
-        ? (state as { draft?: unknown }).draft
-        : undefined;
+    if (!state || typeof state !== "object" || !("draft" in state)) {
+      return;
+    }
+    const rawDraft = (state as { draft?: unknown }).draft;
     const parsed = normalizeTextAnalyzerEphemeralState(rawDraft);
     this.ephemeralDraft = parsed;
     const handle = this.component as TextAnalyzerComponentHandle | null;
