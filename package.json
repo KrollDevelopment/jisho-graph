@@ -2,6 +2,7 @@
   "name": "jisho-graph",
   "version": "0.1.0",
   "description": "Graph-aware Japanese learning plugin for Obsidian",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
