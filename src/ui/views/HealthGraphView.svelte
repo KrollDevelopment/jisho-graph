@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { JishoPluginBridge } from "../context";
   import type {
     FrequencyEntry,
@@ -21,7 +21,10 @@
     computeKnowledgeGraphLayout,
     type KnowledgeGraphLayout,
   } from "../../core/graph/layoutEngine";
-  import type { BuiltinDatasetKind } from "../../core/frequency/datasetBuilder";
+  import {
+    findPreferredJlptDataset,
+    type BuiltinDatasetKind,
+  } from "../../core/frequency/datasetBuilder";
   import { hasKanji } from "../../core/schema/filenameParser";
   import {
     ALL_NOTE_TYPES,
@@ -147,8 +150,8 @@
   async function handleGroupingChange() {
     selectedNodeId = null;
     if (grouping === "jlpt") {
-      // Auto-select a JLPT-capable dataset if configured
-      const jlptDs = datasets.find((d) => d.id === "jlpt-all" || Boolean(d.jlptCol));
+      // Auto-select a JLPT-capable dataset if configured (preferring jlpt-all)
+      const jlptDs = findPreferredJlptDataset(datasets);
       if (jlptDs) {
         selectedDatasetId = jlptDs.id;
         await loadSelectedDataset(jlptDs.id);
@@ -363,11 +366,12 @@
     return "#64748b";
   }
 
-  function jumpToFirstSearchResult() {
+  async function jumpToFirstSearchResult() {
     debouncedSearchQuery = searchQuery;
     if (!searchQuery.trim() || graphData.nodes.length === 0) return;
     const first = graphData.nodes[0]!;
     selectedNodeId = first.id;
+    await tick();
     canvasRef?.focusNode(first.id);
   }
 </script>
@@ -428,7 +432,7 @@
           placeholder="Search title, word, kana, romaji, meaning..."
           bind:value={searchQuery}
           onkeydown={(e) => {
-            if (e.key === "Enter") jumpToFirstSearchResult();
+            if (e.key === "Enter") void jumpToFirstSearchResult();
           }}
         />
         {#if needsDataset}

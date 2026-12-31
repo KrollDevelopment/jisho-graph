@@ -84,13 +84,22 @@ abstract class BaseSvelteView<
     }
   }
 
+  protected getScrollContainer(): HTMLElement | null {
+    return (
+      this.contentEl?.querySelector<HTMLElement>(".jg-root") ??
+      this.contentEl ??
+      null
+    );
+  }
+
   protected applyPendingScroll(): void {
     if (this.pendingScrollTop === null || !this.component) return;
     const target = this.pendingScrollTop;
     this.pendingScrollTop = null;
     window.requestAnimationFrame(() => {
-      if (this.isOpen && this.contentEl) {
-        this.contentEl.scrollTop = target;
+      const scroller = this.isOpen ? this.getScrollContainer() : null;
+      if (scroller) {
+        scroller.scrollTop = target;
       }
     });
   }
@@ -137,7 +146,7 @@ abstract class BaseSvelteView<
   override getEphemeralState(): Record<string, unknown> {
     return {
       ...super.getEphemeralState(),
-      scrollTop: this.contentEl?.scrollTop ?? 0,
+      scrollTop: this.getScrollContainer()?.scrollTop ?? 0,
     };
   }
 
@@ -145,7 +154,7 @@ abstract class BaseSvelteView<
     super.setEphemeralState(state);
     if (state && typeof state === "object" && "scrollTop" in state) {
       const scrollTop = (state as { scrollTop?: unknown }).scrollTop;
-      if (typeof scrollTop === "number" && Number.isFinite(scrollTop) && scrollTop > 0) {
+      if (typeof scrollTop === "number" && Number.isFinite(scrollTop) && scrollTop >= 0) {
         this.pendingScrollTop = scrollTop;
         this.applyPendingScroll();
       }
@@ -393,13 +402,13 @@ export class JishoTextAnalyzerItemView extends BaseSvelteView<TextAnalyzerViewSt
 
   override setEphemeralState(state: unknown): void {
     super.setEphemeralState(state);
-    if (state && typeof state === "object" && "draft" in state) {
-      const parsed = normalizeTextAnalyzerEphemeralState(
-        (state as { draft?: unknown }).draft,
-      );
-      this.ephemeralDraft = parsed;
-      const handle = this.component as TextAnalyzerComponentHandle | null;
-      handle?.applyEphemeralState?.(parsed);
-    }
+    const rawDraft =
+      state && typeof state === "object" && "draft" in state
+        ? (state as { draft?: unknown }).draft
+        : undefined;
+    const parsed = normalizeTextAnalyzerEphemeralState(rawDraft);
+    this.ephemeralDraft = parsed;
+    const handle = this.component as TextAnalyzerComponentHandle | null;
+    handle?.applyEphemeralState?.(parsed);
   }
 }

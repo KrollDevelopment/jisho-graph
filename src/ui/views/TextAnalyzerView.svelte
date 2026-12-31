@@ -62,11 +62,13 @@
   let recSelectedNewKanji = $state<Set<string>>(new Set());
   let recBatchCreating = $state(false);
 
+  const DEFAULT_USER_SPEAKERS = "User, Me";
+
   // Conversation tab state
   let convoText = $state(untrack(() => initialEphemeral?.convoText ?? ""));
   let convoSourceLabel = $state(untrack(() => initialEphemeral?.convoSourceLabel ?? ""));
   let userSpeakers = $state(
-    untrack(() => initialEphemeral?.userSpeakers ?? "User, Me, Chris"),
+    untrack(() => initialEphemeral?.userSpeakers ?? DEFAULT_USER_SPEAKERS),
   );
   let updateMode = $state<PassiveUpdateMode>("fsrs_good");
   let convoResult = $state<ConversationAnalysisResult | null>(null);
@@ -79,13 +81,13 @@
   let coverageReport = $state<CoverageReport | null>(null);
 
   export function applyEphemeralState(next: TextAnalyzerEphemeralState): void {
-    if (next.recText !== undefined) recText = next.recText;
-    if (next.recSourceLabel !== undefined) recSourceLabel = next.recSourceLabel;
-    if (next.convoText !== undefined) convoText = next.convoText;
-    if (next.convoSourceLabel !== undefined) convoSourceLabel = next.convoSourceLabel;
-    if (next.userSpeakers !== undefined) userSpeakers = next.userSpeakers;
-    if (next.mediaText !== undefined) mediaText = next.mediaText;
-    if (next.mediaFilename !== undefined) mediaFilename = next.mediaFilename;
+    recText = next.recText ?? "";
+    recSourceLabel = next.recSourceLabel ?? "";
+    convoText = next.convoText ?? "";
+    convoSourceLabel = next.convoSourceLabel ?? "";
+    userSpeakers = next.userSpeakers ?? DEFAULT_USER_SPEAKERS;
+    mediaText = next.mediaText ?? "";
+    mediaFilename = next.mediaFilename ?? "";
   }
 
   $effect(() => {

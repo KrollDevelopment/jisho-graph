@@ -40,6 +40,7 @@
   let tx = 0;
   let ty = 0;
   let hasInitializedCamera = false;
+  let hasMeasuredWidth = false;
 
   // Pointer / gesture state
   let isDragging = false;
@@ -166,7 +167,9 @@
     const midY = (b.minY + b.maxY) / 2;
     tx = width / 2 - midX * scale;
     ty = viewportHeight / 2 - midY * scale;
-    hasInitializedCamera = true;
+    if (hasMeasuredWidth) {
+      hasInitializedCamera = true;
+    }
     scheduleDraw();
   }
 
@@ -734,16 +737,24 @@
     viewportHeight = height;
     const ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
-      if (!rect) return;
+      if (!rect || rect.width <= 0) return;
       width = Math.max(240, rect.width);
       viewportHeight = height;
+      hasMeasuredWidth = true;
       if (!hasInitializedCamera) {
         fitToView();
       } else {
         scheduleDraw();
       }
     });
-    if (containerEl) ro.observe(containerEl);
+    if (containerEl) {
+      const initialRect = containerEl.getBoundingClientRect();
+      if (initialRect.width > 0) {
+        width = Math.max(240, initialRect.width);
+        hasMeasuredWidth = true;
+      }
+      ro.observe(containerEl);
+    }
     return () => {
       ro.disconnect();
       if (rafHandle !== null) cancelAnimationFrame(rafHandle);

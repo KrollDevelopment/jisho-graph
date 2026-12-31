@@ -482,18 +482,23 @@ export default class JishoGraphPlugin extends Plugin {
       getConnectedPaths: (topicPath) => this.scanner.getConnectedPaths(topicPath),
 
       applyFix: async (issue: LintIssue) => {
-        await this.scanner.withSuspendedEvents(async () => {
-          await applyLintFix(this.app, issue);
-        });
-        await this.rescanVault();
+        try {
+          await this.scanner.withSuspendedEvents(async () => {
+            await applyLintFix(this.app, issue);
+          });
+        } finally {
+          await this.rescanVault();
+        }
       },
 
       applyBatchFixes: async (issues, onProgress) => {
-        const res = await this.scanner.withSuspendedEvents(async () => {
-          return applyBatchLintFixes(this.app, issues, onProgress);
-        });
-        await this.rescanVault();
-        return res;
+        try {
+          return await this.scanner.withSuspendedEvents(async () => {
+            return applyBatchLintFixes(this.app, issues, onProgress);
+          });
+        } finally {
+          await this.rescanVault();
+        }
       },
 
       loadFrequencyDataset: async (datasetId?: string) => {
@@ -570,19 +575,22 @@ export default class JishoGraphPlugin extends Plugin {
           return { createdPaths, skippedCount };
         }
 
-        await this.scanner.withSuspendedEvents(async () => {
-          for (const input of inputs) {
-            const { file, created } = await createStudyNoteWithStatus(
-              this.app,
-              this.settings,
-              input,
-            );
-            if (created) createdPaths.push(file.path);
-            else skippedCount++;
-          }
-        });
+        try {
+          await this.scanner.withSuspendedEvents(async () => {
+            for (const input of inputs) {
+              const { file, created } = await createStudyNoteWithStatus(
+                this.app,
+                this.settings,
+                input,
+              );
+              if (created) createdPaths.push(file.path);
+              else skippedCount++;
+            }
+          });
+        } finally {
+          await this.rescanVault();
+        }
 
-        await this.rescanVault();
         return { createdPaths, skippedCount };
       },
 
@@ -619,55 +627,63 @@ export default class JishoGraphPlugin extends Plugin {
         const revlogEntries: RevlogEntry[] = [];
         let updatedTrackCount = 0;
 
-        await this.scanner.withSuspendedEvents(async () => {
-          for (const [notePath, noteItems] of grouped) {
-            const file = this.scanner.getFileByPath(notePath);
-            if (!file) continue;
+        try {
+          await this.scanner.withSuspendedEvents(async () => {
+            try {
+              for (const [notePath, noteItems] of grouped) {
+                const file = this.scanner.getFileByPath(notePath);
+                if (!file) continue;
 
-            const latestNote = this.scanner.index.getByPath(notePath) ?? noteItems[0]!.note;
-            let nextRec = latestNote.rec;
-            let nextProd = latestNote.prod;
-            const patch: Record<string, unknown> = {};
+                const latestNote = this.scanner.index.getByPath(notePath) ?? noteItems[0]!.note;
+                let nextRec = latestNote.rec;
+                let nextProd = latestNote.prod;
+                const patch: Record<string, unknown> = {};
+                const noteRevlogEntries: RevlogEntry[] = [];
 
-            for (const item of noteItems) {
-              const prevTrack = item.direction === "rec" ? nextRec : nextProd;
-              const outcome = applyConversationReview(
-                prevTrack,
-                item.direction,
-                item.mode,
-                this.settings.srs,
-                now,
-              );
-              if (item.direction === "rec") nextRec = outcome.track;
-              else nextProd = outcome.track;
+                for (const item of noteItems) {
+                  const prevTrack = item.direction === "rec" ? nextRec : nextProd;
+                  const outcome = applyConversationReview(
+                    prevTrack,
+                    item.direction,
+                    item.mode,
+                    this.settings.srs,
+                    now,
+                  );
+                  if (item.direction === "rec") nextRec = outcome.track;
+                  else nextProd = outcome.track;
 
-              Object.assign(patch, serializeSrsTrack(item.direction, outcome.track));
-              revlogEntries.push({
-                ts: now.toISOString(),
-                path: latestNote.path,
-                jp: latestNote.primaryJp,
-                direction: item.direction,
-                rating: outcome.track.lastResult ?? "passive_seen",
-                prevInterval: outcome.prevInterval,
-                nextInterval: outcome.nextInterval,
-                stability: outcome.track.stability,
-                difficulty: outcome.track.difficulty,
-              });
-              updatedTrackCount++;
+                  Object.assign(patch, serializeSrsTrack(item.direction, outcome.track));
+                  noteRevlogEntries.push({
+                    ts: now.toISOString(),
+                    path: latestNote.path,
+                    jp: latestNote.primaryJp,
+                    direction: item.direction,
+                    rating: outcome.track.lastResult ?? "passive_seen",
+                    prevInterval: outcome.prevInterval,
+                    nextInterval: outcome.nextInterval,
+                    stability: outcome.track.stability,
+                    difficulty: outcome.track.difficulty,
+                  });
+                }
+
+                patch.jg_status = deriveStatusFromTracks(latestNote.status, nextRec, nextProd);
+                if (!latestNote.rawFrontmatter.jg_type && latestNote.type) {
+                  patch.jg_type = latestNote.type;
+                }
+
+                await applyFrontmatterPatch(this.app, file, patch);
+                revlogEntries.push(...noteRevlogEntries);
+                updatedTrackCount += noteRevlogEntries.length;
+              }
+            } finally {
+              if (revlogEntries.length > 0) {
+                await this.dataManager.appendRevlogBatch(revlogEntries);
+              }
             }
-
-            patch.jg_status = deriveStatusFromTracks(latestNote.status, nextRec, nextProd);
-            if (!latestNote.rawFrontmatter.jg_type && latestNote.type) {
-              patch.jg_type = latestNote.type;
-            }
-
-            await applyFrontmatterPatch(this.app, file, patch);
-          }
-
-          await this.dataManager.appendRevlogBatch(revlogEntries);
-        });
-
-        await this.rescanVault();
+          });
+        } finally {
+          await this.rescanVault();
+        }
         return updatedTrackCount;
       },
 
