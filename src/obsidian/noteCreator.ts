@@ -36,11 +36,11 @@ async function ensureFolderExists(app: App, folderPath: string): Promise<void> {
   }
 }
 
-export async function createStudyNote(
+export async function createStudyNoteWithStatus(
   app: App,
   settings: JishoPluginSettings,
   input: CreateStudyNoteInput,
-): Promise<TFile> {
+): Promise<{ file: TFile; created: boolean }> {
   const root = settings.japaneseRoot.replace(/\/+$/, "");
   const sub = input.folder.replace(/^\/+|\/+$/g, "");
   const targetFolder = [root, sub].filter(Boolean).join("/");
@@ -58,7 +58,7 @@ export async function createStudyNote(
   const fullPath = targetFolder ? `${targetFolder}/${filename}` : filename;
   const existing = app.vault.getAbstractFileByPath(fullPath);
   if (existing instanceof TFile) {
-    return existing;
+    return { file: existing, created: false };
   }
 
   if (targetFolder) {
@@ -95,5 +95,15 @@ export async function createStudyNote(
   }
 
   const content = `${yamlBlock}${bodyLines.join("\n")}\n`;
-  return app.vault.create(fullPath, content);
+  const file = await app.vault.create(fullPath, content);
+  return { file, created: true };
+}
+
+export async function createStudyNote(
+  app: App,
+  settings: JishoPluginSettings,
+  input: CreateStudyNoteInput,
+): Promise<TFile> {
+  const { file } = await createStudyNoteWithStatus(app, settings, input);
+  return file;
 }

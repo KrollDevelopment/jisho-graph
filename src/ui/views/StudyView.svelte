@@ -25,6 +25,9 @@
     untrack(() => (initialFilter?.paths ? new Set(initialFilter.paths) : null)),
   );
   let customFilterLabel = $state<string>(untrack(() => initialFilter?.label ?? ""));
+  let includeNotDue = $state<boolean>(
+    untrack(() => Boolean(initialFilter?.includeNotDue)),
+  );
   let includeNew = $state(true);
 
   let queue = $state<StudyQueueItem[]>([]);
@@ -87,6 +90,7 @@
     queue = buildStudyQueue(notes, settings.srs, {
       mode,
       includeNew,
+      includeNotDue,
       linkedPaths,
     });
     currentIndex = 0;
@@ -100,6 +104,8 @@
   function clearCustomFilter() {
     customPaths = null;
     customFilterLabel = "";
+    selectedTopicPath = "";
+    includeNotDue = false;
     rebuildQueue();
   }
 
@@ -254,6 +260,7 @@
             onchange={() => {
               customPaths = null;
               customFilterLabel = "";
+              includeNotDue = false;
               rebuildQueue();
             }}
           >

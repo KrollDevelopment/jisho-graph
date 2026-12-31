@@ -31,6 +31,13 @@ export interface StudyLaunchFilter {
   label?: string;
   /** Optional topic note path */
   topicPath?: string;
+  /** Allow reviewing cards that are already studied and not yet due */
+  includeNotDue?: boolean;
+}
+
+export interface BatchCreateNotesResult {
+  createdPaths: string[];
+  skippedCount: number;
 }
 
 export interface QuickCreatePrefill {
@@ -118,6 +125,7 @@ export interface JishoPluginBridge {
 
   // Note creation
   createNote(input: CreateStudyNoteInput): Promise<string>;
+  createNotesBatch(inputs: CreateStudyNoteInput[]): Promise<BatchCreateNotesResult>;
 
   // NLP & Conversation / Coverage
   getActiveNoteText(): Promise<{ path: string; text: string } | null>;

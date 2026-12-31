@@ -146,6 +146,28 @@ export class JishoGraphSettingTab extends PluginSettingTab {
     // === 3. Frequency & JLPT Datasets ===
     containerEl.createEl("h3", { text: "JLPT & Frequency CSV Datasets" });
 
+    if (this.plugin.settings.frequencyDatasets.length > 0) {
+      new Setting(containerEl)
+        .setName("Active default dataset")
+        .setDesc(
+          "Used by Recognition Parser, Conversation Parser, Difficulty Scorer, and as the initial Frequency Grid list.",
+        )
+        .addDropdown((dropdown) => {
+          for (const ds of this.plugin.settings.frequencyDatasets) {
+            dropdown.addOption(ds.id, ds.name);
+          }
+          const validActive = this.plugin.settings.frequencyDatasets.some(
+            (d) => d.id === this.plugin.settings.activeDatasetId,
+          )
+            ? this.plugin.settings.activeDatasetId
+            : this.plugin.settings.frequencyDatasets[0]!.id;
+          dropdown.setValue(validActive).onChange(async (value) => {
+            this.plugin.settings.activeDatasetId = value;
+            await this.plugin.saveSettings();
+          });
+        });
+    }
+
     for (const builtin of BUILTIN_REMOTE_DATASETS) {
       const existing = this.plugin.settings.frequencyDatasets.find(
         (d) => d.id === builtin.id,

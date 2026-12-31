@@ -3,6 +3,7 @@
   import type { JishoPluginBridge } from "../context";
   import type {
     FrequencyEntry,
+    FrequencyMatch,
     GraphGroupingMode,
     GraphLayoutMode,
     HealthLens,
@@ -11,6 +12,7 @@
     KnowledgeGraphData,
     KnowledgeGraphNode,
   } from "../../core/types";
+  import { matchCorpusEntries } from "../../core/frequency/corpusMatcher";
   import {
     buildKnowledgeGraph,
     type TopicConnectionInfo,
@@ -47,8 +49,9 @@
   let includeWikilinks = $state(true);
   let includeKanjiLinks = $state(true);
   let searchQuery = $state("");
+  let debouncedSearchQuery = $state("");
   let enabledTypes = $state<Set<JishoNoteType>>(
-    new Set(["vocab", "kanji", "grammar", "phrase"]),
+    new Set(["vocab", "kanji", "radical", "grammar", "phrase", "kana"]),
   );
 
   let selectedNodeId = $state<string | null>(null);
@@ -66,21 +69,44 @@
   });
 
   const needsDataset = $derived(grouping === "frequency" || grouping === "jlpt");
+  let datasetLoadSeq = 0;
+
+  $effect(() => {
+    const next = searchQuery;
+    if (!next.trim()) {
+      debouncedSearchQuery = "";
+      return;
+    }
+    const timer = setTimeout(() => {
+      debouncedSearchQuery = next;
+    }, 180);
+    return () => clearTimeout(timer);
+  });
 
   async function loadSelectedDataset(preferredId?: string) {
     const id = preferredId ?? selectedDatasetId;
+    const seq = ++datasetLoadSeq;
     if (!id) {
       datasetEntries = [];
+      datasetLoadError = null;
+      loadingDataset = false;
       return;
     }
     loadingDataset = true;
     datasetLoadError = null;
     try {
       const res = await bridge.loadFrequencyDataset(id);
+      if (seq !== datasetLoadSeq) return;
       datasetEntries = res.entries;
       datasetLoadError = res.error ?? null;
+    } catch (err) {
+      if (seq !== datasetLoadSeq) return;
+      datasetEntries = [];
+      datasetLoadError = err instanceof Error ? err.message : String(err);
     } finally {
-      loadingDataset = false;
+      if (seq === datasetLoadSeq) {
+        loadingDataset = false;
+      }
     }
   }
 
@@ -93,6 +119,8 @@
         selectedDatasetId = jlptDs.id;
         await loadSelectedDataset(jlptDs.id);
       } else {
+        datasetLoadSeq++;
+        loadingDataset = false;
         datasetEntries = [];
         datasetLoadError = null;
       }
@@ -106,6 +134,8 @@
       }
       layoutMode = "radial";
     } else {
+      datasetLoadSeq++;
+      loadingDataset = false;
       layoutMode = "constellation";
     }
   }
@@ -151,6 +181,14 @@
     });
   });
 
+  // Memoize vault-to-corpus matching separately so search typing and lens changes don't re-scan 8k+ rows
+  const corpusMatches = $derived.by<FrequencyMatch[] | undefined>(() => {
+    void indexVersion;
+    if (!needsDataset) return undefined;
+    if (datasetEntries.length === 0) return [];
+    return matchCorpusEntries(datasetEntries, bridge.getIndex(), new Date());
+  });
+
   const graphData = $derived.by<KnowledgeGraphData>(() => {
     void indexVersion;
     const index = bridge.getIndex();
@@ -174,9 +212,10 @@
       includeMissing,
       includeWikilinks,
       includeKanjiLinks,
-      searchQuery,
+      searchQuery: debouncedSearchQuery,
       topicConnections,
       datasetEntries: needsDataset ? datasetEntries : undefined,
+      corpusMatches,
     });
   });
 
@@ -234,6 +273,7 @@
     void bridge.openStudyView(studyMode, {
       paths: new Set([node.note.path]),
       label: node.label,
+      includeNotDue: true,
     });
   }
 
@@ -253,6 +293,11 @@
   }
 
   function healthBarColor(score: number): string {
+    if (lens === "gap") {
+      if (score >= 0.45) return "#c084fc";
+      if (score >= 0.22) return "#a78bfa";
+      return "#64748b";
+    }
     if (score >= 0.75) return "#34d399";
     if (score >= 0.5) return "#38bdf8";
     if (score >= 0.25) return "#fbbf24";
@@ -260,6 +305,7 @@
   }
 
   function jumpToFirstSearchResult() {
+    debouncedSearchQuery = searchQuery;
     if (!searchQuery.trim() || graphData.nodes.length === 0) return;
     const first = graphData.nodes[0]!;
     selectedNodeId = first.id;
@@ -343,7 +389,7 @@
       </div>
 
       <div class="jg-row">
-        {#each ["vocab", "kanji", "grammar", "phrase"] as const as t (t)}
+        {#each ["vocab", "kanji", "radical", "grammar", "phrase", "kana"] as const as t (t)}
           <button
             type="button"
             class="jg-btn jg-btn-sm {enabledTypes.has(t) ? 'jg-btn-primary' : ''}"
@@ -400,43 +446,79 @@
 
   <!-- Summary Strip -->
   <div class="jg-grid-4" style="margin-bottom: 12px;">
-    <div class="jg-card" style="padding: 10px 12px;">
-      <div class="jg-stat-label">Overall Knowledge Health</div>
-      <div class="jg-stat-value" style="color: {healthBarColor(graphData.overallHealth)};">
-        {Math.round(graphData.overallHealth * 100)}%
+    {#if lens === "gap"}
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">Average Recall Gap</div>
+        <div class="jg-stat-value" style="color: {healthBarColor(graphData.overallHealth)};">
+          {Math.round(graphData.overallHealth * 100)}%
+        </div>
+        <div class="jg-stat-sub">{graphData.nodes.length} nodes · {graphData.edges.length} links</div>
       </div>
-      <div class="jg-stat-sub">{graphData.nodes.length} nodes · {graphData.edges.length} links</div>
-    </div>
 
-    <div class="jg-card" style="padding: 10px 12px;">
-      <div class="jg-stat-label">Radiant &amp; Healthy</div>
-      <div class="jg-stat-value" style="color: #34d399;">
-        {graphData.bandCounts.radiant + graphData.bandCounts.healthy}
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">High Recall Gap</div>
+        <div class="jg-stat-value" style="color: #c084fc;">
+          {graphData.bandCounts.radiant}
+        </div>
+        <div class="jg-stat-sub">Recognized well, weak recall</div>
       </div>
-      <div class="jg-stat-sub">
-        {graphData.bandCounts.radiant} radiant · {graphData.bandCounts.healthy} healthy
-      </div>
-    </div>
 
-    <div class="jg-card" style="padding: 10px 12px;">
-      <div class="jg-stat-label">Fading &amp; Dim</div>
-      <div class="jg-stat-value" style="color: #fbbf24;">
-        {graphData.bandCounts.fading + graphData.bandCounts.dim}
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">Mild Recall Gap</div>
+        <div class="jg-stat-value" style="color: #a78bfa;">
+          {graphData.bandCounts.fading}
+        </div>
+        <div class="jg-stat-sub">Moderate Rec &gt; Prod gap</div>
       </div>
-      <div class="jg-stat-sub">
-        {graphData.bandCounts.fading} fading · {graphData.bandCounts.dim} dim
-      </div>
-    </div>
 
-    <div class="jg-card" style="padding: 10px 12px;">
-      <div class="jg-stat-label">Unlearned / Missing</div>
-      <div class="jg-stat-value" style="color: #94a3b8;">
-        {graphData.bandCounts.unlearned + graphData.bandCounts.missing}
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">Balanced / Missing</div>
+        <div class="jg-stat-value" style="color: #94a3b8;">
+          {graphData.bandCounts.dim + graphData.bandCounts.unlearned + graphData.bandCounts.missing}
+        </div>
+        <div class="jg-stat-sub">
+          {graphData.bandCounts.dim} balanced · {graphData.bandCounts.missing} not in vault
+        </div>
       </div>
-      <div class="jg-stat-sub">
-        {graphData.bandCounts.unlearned} to learn · {graphData.bandCounts.missing} not in vault
+    {:else}
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">Overall Knowledge Health</div>
+        <div class="jg-stat-value" style="color: {healthBarColor(graphData.overallHealth)};">
+          {Math.round(graphData.overallHealth * 100)}%
+        </div>
+        <div class="jg-stat-sub">{graphData.nodes.length} nodes · {graphData.edges.length} links</div>
       </div>
-    </div>
+
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">Radiant &amp; Healthy</div>
+        <div class="jg-stat-value" style="color: #34d399;">
+          {graphData.bandCounts.radiant + graphData.bandCounts.healthy}
+        </div>
+        <div class="jg-stat-sub">
+          {graphData.bandCounts.radiant} radiant · {graphData.bandCounts.healthy} healthy
+        </div>
+      </div>
+
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">Fading &amp; Dim</div>
+        <div class="jg-stat-value" style="color: #fbbf24;">
+          {graphData.bandCounts.fading + graphData.bandCounts.dim}
+        </div>
+        <div class="jg-stat-sub">
+          {graphData.bandCounts.fading} fading · {graphData.bandCounts.dim} dim
+        </div>
+      </div>
+
+      <div class="jg-card" style="padding: 10px 12px;">
+        <div class="jg-stat-label">Unlearned / Missing</div>
+        <div class="jg-stat-value" style="color: #94a3b8;">
+          {graphData.bandCounts.unlearned + graphData.bandCounts.missing}
+        </div>
+        <div class="jg-stat-sub">
+          {graphData.bandCounts.unlearned} to learn · {graphData.bandCounts.missing} not in vault
+        </div>
+      </div>
+    {/if}
   </div>
 
   <!-- Main Workspace: Constellation Canvas + Inspector / Cluster Health Sidebar -->

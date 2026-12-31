@@ -27,7 +27,11 @@ import {
   applyFrontmatterPatch,
   applyLintFix,
 } from "./obsidian/frontmatterWriter";
-import { createStudyNote, type CreateStudyNoteInput } from "./obsidian/noteCreator";
+import {
+  createStudyNote,
+  createStudyNoteWithStatus,
+  type CreateStudyNoteInput,
+} from "./obsidian/noteCreator";
 import { PluginDataManager } from "./obsidian/dictManager";
 import { downloadBuiltinDataset } from "./obsidian/datasetDownloader";
 import type { BuiltinDatasetKind } from "./core/frequency/datasetBuilder";
@@ -478,7 +482,7 @@ export default class JishoGraphPlugin extends Plugin {
 
       loadFrequencyDataset: async (datasetId?: string) => {
         const id = datasetId || this.settings.activeDatasetId;
-        const config: FrequencyDatasetConfig | null =
+        let config: FrequencyDatasetConfig | null =
           this.settings.frequencyDatasets.find((d) => d.id === id) ??
           this.settings.frequencyDatasets[0] ??
           null;
@@ -487,7 +491,20 @@ export default class JishoGraphPlugin extends Plugin {
           return { config: null, entries: [], error: "No frequency dataset configured." };
         }
 
-        const file = this.app.vault.getAbstractFileByPath(config.path);
+        let file = this.app.vault.getAbstractFileByPath(config.path);
+        // If no explicit dataset was requested and the active default doesn't exist on disk,
+        // fall back to the first configured dataset whose CSV file is present in the vault.
+        if (!(file instanceof TFile) && !datasetId) {
+          for (const candidate of this.settings.frequencyDatasets) {
+            const candidateFile = this.app.vault.getAbstractFileByPath(candidate.path);
+            if (candidateFile instanceof TFile) {
+              config = candidate;
+              file = candidateFile;
+              break;
+            }
+          }
+        }
+
         if (!(file instanceof TFile)) {
           return {
             config,
@@ -528,6 +545,29 @@ export default class JishoGraphPlugin extends Plugin {
         const file = await createStudyNote(this.app, this.settings, input);
         await this.scanner.scanFile(file);
         return file.path;
+      },
+
+      createNotesBatch: async (inputs: CreateStudyNoteInput[]) => {
+        const createdPaths: string[] = [];
+        let skippedCount = 0;
+        if (inputs.length === 0) {
+          return { createdPaths, skippedCount };
+        }
+
+        await this.scanner.withSuspendedEvents(async () => {
+          for (const input of inputs) {
+            const { file, created } = await createStudyNoteWithStatus(
+              this.app,
+              this.settings,
+              input,
+            );
+            if (created) createdPaths.push(file.path);
+            else skippedCount++;
+          }
+        });
+
+        await this.rescanVault();
+        return { createdPaths, skippedCount };
       },
 
       getActiveNoteText: async () => {

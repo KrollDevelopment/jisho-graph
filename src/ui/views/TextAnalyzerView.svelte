@@ -18,7 +18,10 @@
   import { analyzeTextCoverage } from "../../core/nlp/coverageAnalyzer";
   import type { PassiveUpdateMode } from "../../core/srs/fsrsEngine";
   import { hasKanji } from "../../core/schema/filenameParser";
-  import { resolveDefaultFolder } from "../../obsidian/noteCreator";
+  import {
+    resolveDefaultFolder,
+    type CreateStudyNoteInput,
+  } from "../../obsidian/noteCreator";
 
   let {
     bridge,
@@ -130,14 +133,8 @@
     return map;
   });
 
-  function findExistingVocabPath(lemma: string, reading: string): string | null {
-    void indexVersion;
-    return bridge.getIndex().findWordMatch(lemma, reading)?.note.path ?? null;
-  }
-
-  function findExistingKanjiPath(kanji: string): string | null {
-    void indexVersion;
-    return bridge.getIndex().getKanjiNote(kanji)?.path ?? null;
+  function formatError(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
   }
 
   async function loadActiveInto(target: TextAnalyzerTab) {
@@ -165,9 +162,15 @@
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-    recSourceLabel = file.name;
-    recText = await file.text();
-    await runRecognitionAnalysis();
+    try {
+      recSourceLabel = file.name;
+      recText = await file.text();
+      await runRecognitionAnalysis();
+    } catch (err) {
+      bridge.notify(`Failed to load file: ${formatError(err)}`);
+    } finally {
+      input.value = "";
+    }
   }
 
   async function runRecognitionAnalysis() {
@@ -193,6 +196,8 @@
       );
       recSelectedNewVocab = new Set();
       recSelectedNewKanji = new Set();
+    } catch (err) {
+      bridge.notify(`Recognition analysis failed: ${formatError(err)}`);
     } finally {
       analyzing = false;
     }
@@ -267,7 +272,13 @@
         }
       }
       const updated = await bridge.applyConversationUpdates(items);
+      recSelectedPaths = new Set();
+      if (recIncludeKanjiNotes) {
+        recSelectedKanjiPaths = new Set();
+      }
       bridge.notify(`Updated Recognition SRS metadata for ${updated} note(s).`);
+    } catch (err) {
+      bridge.notify(`Failed to apply recognition updates: ${formatError(err)}`);
     } finally {
       recApplying = false;
     }
@@ -278,16 +289,16 @@
     recBatchCreating = true;
     try {
       const settings = bridge.getSettings();
-      let createdCount = 0;
+      const inputs: CreateStudyNoteInput[] = [];
       for (const cand of recResult.suggestedVocab) {
         if (!recSelectedNewVocab.has(cand.lemma)) continue;
-        if (findExistingVocabPath(cand.lemma, cand.reading)) continue;
+        if (existingVocabPaths.has(cand.lemma)) continue;
         const folder = resolveDefaultFolder(
           settings,
           "vocab",
           cand.suggestedSubtype,
         );
-        await bridge.createNote({
+        inputs.push({
           type: "vocab",
           subtype: cand.suggestedSubtype,
           folder,
@@ -299,14 +310,16 @@
           freqRank: cand.freqRank,
           exampleSentenceJp: cand.sampleQuote,
         });
-        createdCount++;
       }
+      const { createdPaths } = await bridge.createNotesBatch(inputs);
       recSelectedNewVocab = new Set();
       bridge.notify(
-        createdCount > 0
-          ? `Added ${createdCount} new vocab note(s) (status: to_learn).`
+        createdPaths.length > 0
+          ? `Added ${createdPaths.length} new vocab note(s) (status: to_learn).`
           : "All selected words are already in your vault.",
       );
+    } catch (err) {
+      bridge.notify(`Failed to create vocab notes: ${formatError(err)}`);
     } finally {
       recBatchCreating = false;
     }
@@ -318,11 +331,11 @@
     try {
       const settings = bridge.getSettings();
       const folder = resolveDefaultFolder(settings, "kanji");
-      let createdCount = 0;
+      const inputs: CreateStudyNoteInput[] = [];
       for (const cand of recResult.suggestedKanji) {
         if (!recSelectedNewKanji.has(cand.kanji)) continue;
-        if (findExistingKanjiPath(cand.kanji)) continue;
-        await bridge.createNote({
+        if (existingKanjiPaths.has(cand.kanji)) continue;
+        inputs.push({
           type: "kanji",
           folder,
           jp: cand.kanji,
@@ -330,14 +343,16 @@
           status: "to_learn",
           exampleSentenceJp: cand.sampleQuote,
         });
-        createdCount++;
       }
+      const { createdPaths } = await bridge.createNotesBatch(inputs);
       recSelectedNewKanji = new Set();
       bridge.notify(
-        createdCount > 0
-          ? `Added ${createdCount} new kanji note(s) (to_learn).`
+        createdPaths.length > 0
+          ? `Added ${createdPaths.length} new kanji note(s) (to_learn).`
           : "All selected kanji are already in your vault.",
       );
+    } catch (err) {
+      bridge.notify(`Failed to create kanji notes: ${formatError(err)}`);
     } finally {
       recBatchCreating = false;
     }
@@ -364,6 +379,8 @@
         keys.add(`${m.direction}::${m.note.path}`);
       }
       selectedKeys = keys;
+    } catch (err) {
+      bridge.notify(`Conversation analysis failed: ${formatError(err)}`);
     } finally {
       analyzing = false;
     }
@@ -393,7 +410,10 @@
         });
       }
       const updated = await bridge.applyConversationUpdates(items);
+      selectedKeys = new Set();
       bridge.notify(`Updated SRS metadata for ${updated} vocabulary track(s).`);
+    } catch (err) {
+      bridge.notify(`Failed to apply conversation updates: ${formatError(err)}`);
     } finally {
       applying = false;
     }
@@ -409,6 +429,8 @@
         filename: mediaFilename || undefined,
         freqRankMap,
       });
+    } catch (err) {
+      bridge.notify(`Difficulty analysis failed: ${formatError(err)}`);
     } finally {
       analyzing = false;
     }
@@ -418,9 +440,15 @@
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-    mediaFilename = file.name;
-    mediaText = await file.text();
-    await runCoverageAnalysis();
+    try {
+      mediaFilename = file.name;
+      mediaText = await file.text();
+      await runCoverageAnalysis();
+    } catch (err) {
+      bridge.notify(`Failed to load file: ${formatError(err)}`);
+    } finally {
+      input.value = "";
+    }
   }
 
   function coverageBadgeClass(label: CoverageReport["ratingLabel"]): string {
