@@ -8,7 +8,10 @@ import { buildJishoNote } from "../src/core/schema/frontmatter";
 import { VaultIndex } from "../src/core/index/vaultIndex";
 import { KuromojiTokenizer } from "../src/core/nlp/kuromojiTokenizer";
 import { analyzeConversation } from "../src/core/nlp/conversationParser";
-import { analyzeRecognitionText } from "../src/core/nlp/recognitionParser";
+import {
+  analyzeRecognitionText,
+  extractRecognitionSentences,
+} from "../src/core/nlp/recognitionParser";
 import { analyzeTextCoverage } from "../src/core/nlp/coverageAnalyzer";
 import { extractCleanStudyText } from "../src/core/nlp/subtitleParser";
 import { SegmenterFallbackTokenizer } from "../src/core/nlp/tokenizer";
@@ -282,5 +285,10 @@ title: Reading Notes
     expect(res.matchedNotes.some((m) => m.note.primaryJp === "映画")).toBe(true);
     expect(res.suggestedVocab.some((v) => v.lemma === "図書館")).toBe(true);
     expect(res.suggestedKanji.some((k) => k.kanji === "図")).toBe(true);
+
+    // Sentence splitting works cleanly across mixed punctuation and trailing unpunctuated text
+    expect(
+      extractRecognitionSentences("映画を見ました！面白かった？はい。また見たい"),
+    ).toEqual(["映画を見ました！", "面白かった？", "はい。", "また見たい"]);
   });
 });

@@ -122,6 +122,30 @@ const JAPANESE_WORD_RE = /[\u3040-\u30ff\u4e00-\u9fff\u3400-\u4dbf]/;
 const ONLY_PUNCT_OR_DIGIT_RE = /^[\d０-９\s\-_.,!?！？。「」、・()（）[\]「」『』〜ー]+$/;
 
 /**
+ * Merge multiple corpus entry lists into a single enrichment lookup map keyed by word.
+ * Earlier lists take priority for populated fields while later lists fill in missing
+ * kana, meaning, or JLPT metadata without overwriting populated values.
+ */
+export function mergeEnrichmentEntries(
+  entryLists: FrequencyEntry[][],
+): Map<string, FrequencyEntry> {
+  const map = new Map<string, FrequencyEntry>();
+  for (const entries of entryLists) {
+    for (const e of entries) {
+      const existing = map.get(e.word);
+      if (!existing) {
+        map.set(e.word, { ...e });
+      } else {
+        if (!existing.kana && e.kana) existing.kana = e.kana;
+        if (!existing.meaning && e.meaning) existing.meaning = e.meaning;
+        if (!existing.jlpt && e.jlpt) existing.jlpt = e.jlpt;
+      }
+    }
+  }
+  return map;
+}
+
+/**
  * Convert a space-separated OpenSubtitles FrequencyWords list ("word count")
  * into a clean Jisho Graph CSV, optionally enriching kana/meaning/JLPT from an existing map.
  */

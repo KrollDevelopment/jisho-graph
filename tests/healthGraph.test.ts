@@ -11,13 +11,16 @@ import {
   computeNoteHealth,
 } from "../src/core/graph/healthScorer";
 import { buildKnowledgeGraph } from "../src/core/graph/graphBuilder";
+import { parseHealthBlockOptions } from "../src/core/graph/healthBlockOptions";
 import { computeKnowledgeGraphLayout } from "../src/core/graph/layoutEngine";
+import { createScheduler } from "../src/core/srs/fsrsEngine";
 import {
   normalizeJlptLevel,
   parseFrequencyCsv,
 } from "../src/core/frequency/csvParser";
 import {
   convertFrequencyWordListToCsv,
+  mergeEnrichmentEntries,
   mergeOpenAnkiJlptCsvs,
 } from "../src/core/frequency/datasetBuilder";
 
@@ -152,6 +155,38 @@ describe("Knowledge Health Scorer", () => {
     const hGap = computeNoteHealth(gapNote, "gap", DEFAULT_SETTINGS.srs, NOW);
     expect(hGap.score).toBeGreaterThan(0.5);
     expect(hGap.band).toBe("radiant");
+  });
+
+  it("keeps unreviewed Recognition tracks low when only Production was studied and matches shared scheduler output", () => {
+    const prodOnlyNote = makeNote({
+      relPath: "Vocabulary/Verbs/hanasu - 話す.md",
+      jp: "話す",
+      kana: "はなす",
+      status: "familiar",
+      fmExtra: {
+        jg_prod_state: "review",
+        jg_prod_due: "2027-01-20",
+        jg_prod_last: "2026-12-28",
+        jg_prod_interval: 23,
+        jg_prod_stability: 24,
+        jg_prod_difficulty: 4.6,
+        jg_prod_reps: 5,
+        jg_prod_lapses: 0,
+      },
+    });
+
+    const sharedScheduler = createScheduler(DEFAULT_SETTINGS.srs);
+    const hRec = computeNoteHealth(prodOnlyNote, "rec", DEFAULT_SETTINGS.srs, NOW);
+    const hRecShared = computeNoteHealth(
+      prodOnlyNote,
+      "rec",
+      DEFAULT_SETTINGS.srs,
+      NOW,
+      sharedScheduler,
+    );
+    expect(hRec).toEqual(hRecShared);
+    expect(hRec.score).toBeLessThanOrEqual(0.14);
+    expect(hRec.band).toBe("unlearned");
   });
 });
 
@@ -369,11 +404,20 @@ describe("Knowledge Graph Builder, Grouping Providers & Layout Engine", () => {
   });
 });
 
-describe("JLPT CSV Parser & Remote Dataset Builders", () => {
-  it("normalizes JLPT levels and merges Open Anki JLPT CSVs cleanly", () => {
+describe("JLPT CSV Parser, Remote Dataset Builders & Codeblock Options", () => {
+  it("normalizes JLPT levels strictly without false positives on unrelated numbers or tags", () => {
     expect(normalizeJlptLevel("N5")).toBe("N5");
+    expect(normalizeJlptLevel("n4")).toBe("N4");
     expect(normalizeJlptLevel("3")).toBe("N3");
     expect(normalizeJlptLevel("JLPT_N2")).toBe("N2");
+    expect(normalizeJlptLevel("chapter12 JLPT_N4")).toBe("N4");
+    expect(normalizeJlptLevel("tag1, N3, verb")).toBe("N3");
+
+    // Must not falsely match unrelated numbers or malformed tokens
+    expect(normalizeJlptLevel("2021")).toBeUndefined();
+    expect(normalizeJlptLevel("unit_2")).toBeUndefined();
+    expect(normalizeJlptLevel("LEVEL 15")).toBeUndefined();
+    expect(normalizeJlptLevel("N6")).toBeUndefined();
 
     const merged = mergeOpenAnkiJlptCsvs([
       {
@@ -429,5 +473,62 @@ hello 40000
     expect(converted.count).toBe(2);
     expect(converted.csvText).toContain("1,映画,えいが,movie,N5");
     expect(converted.csvText).toContain("2,細胞,,,");
+  });
+
+  it("merges missing kana, meaning, and JLPT tags across multiple enrichment datasets", () => {
+    // Earlier dataset has empty/partial metadata (e.g. Netflix without JLPT or older blank export);
+    // later JLPT dataset must fill missing fields without clobbering populated ones.
+    const merged = mergeEnrichmentEntries([
+      [
+        { rank: 1, word: "映画", kana: "えいが", meaning: "film (netflix)" },
+        { rank: 2, word: "計画", kana: "", meaning: "" },
+      ],
+      [
+        { rank: 10, word: "映画", kana: "えいが", meaning: "movie", jlpt: "N5" },
+        { rank: 20, word: "計画", kana: "けいかく", meaning: "plan", jlpt: "N4" },
+      ],
+    ]);
+
+    expect(merged.get("映画")).toMatchObject({
+      kana: "えいが",
+      meaning: "film (netflix)",
+      jlpt: "N5",
+    });
+    expect(merged.get("計画")).toMatchObject({
+      kana: "けいかく",
+      meaning: "plan",
+      jlpt: "N4",
+    });
+  });
+
+  it("parses jisho-health codeblock options and defaults radial layout for JLPT/Frequency", () => {
+    const jlptDefaults = parseHealthBlockOptions("grouping: jlpt\nheight: 420");
+    expect(jlptDefaults).toEqual({
+      grouping: "jlpt",
+      lens: "overall",
+      layout: "radial",
+      height: 420,
+      includeMissing: true,
+      includeEdges: true,
+    });
+
+    const custom = parseHealthBlockOptions(`
+group: freq
+lens: gap
+layout: constellation
+dataset: opensubtitles-5k
+height: 500
+missing: false
+edges: false
+`);
+    expect(custom).toEqual({
+      grouping: "frequency",
+      lens: "gap",
+      layout: "constellation",
+      dataset: "opensubtitles-5k",
+      height: 500,
+      includeMissing: false,
+      includeEdges: false,
+    });
   });
 });

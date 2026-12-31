@@ -9,6 +9,7 @@ import {
   BUILTIN_REMOTE_DATASETS,
   buildDatasetConfigForBuiltin,
   convertFrequencyWordListToCsv,
+  mergeEnrichmentEntries,
   mergeOpenAnkiJlptCsvs,
   type BuiltinDatasetKind,
 } from "../core/frequency/datasetBuilder";
@@ -47,18 +48,24 @@ async function writeVaultTextFile(app: App, fullPath: string, content: string): 
 async function loadExistingJlptEnrichment(
   app: App,
   settings: JishoPluginSettings,
+  excludeDatasetId: string,
 ): Promise<Map<string, FrequencyEntry>> {
-  const map = new Map<string, FrequencyEntry>();
-  for (const ds of settings.frequencyDatasets) {
+  const prioritized = [...settings.frequencyDatasets]
+    .filter((ds) => ds.id !== excludeDatasetId)
+    .sort((a, b) => {
+      const score = (d: FrequencyDatasetConfig) =>
+        d.id === "jlpt-all" ? 2 : d.jlptCol ? 1 : 0;
+      return score(b) - score(a);
+    });
+
+  const entryLists: FrequencyEntry[][] = [];
+  for (const ds of prioritized) {
     const af = app.vault.getAbstractFileByPath(ds.path);
     if (!(af instanceof TFile)) continue;
     const text = await app.vault.cachedRead(af);
-    const entries = parseFrequencyCsv(text, ds);
-    for (const e of entries) {
-      if (!map.has(e.word)) map.set(e.word, e);
-    }
+    entryLists.push(parseFrequencyCsv(text, ds));
   }
-  return map;
+  return mergeEnrichmentEntries(entryLists);
 }
 
 /**
@@ -121,7 +128,7 @@ export async function downloadBuiltinDataset(
     }
 
     onProgress?.("Normalizing & enriching Top 5,000 entries...");
-    const enrichmentMap = await loadExistingJlptEnrichment(app, settings);
+    const enrichmentMap = await loadExistingJlptEnrichment(app, settings, kind);
     const converted = convertFrequencyWordListToCsv(rawText, {
       limit: 5000,
       enrichmentMap,
@@ -142,6 +149,16 @@ export async function downloadBuiltinDataset(
     settings.frequencyDatasets[existingIdx] = config;
   } else {
     settings.frequencyDatasets.push(config);
+  }
+
+  const activeDs = settings.frequencyDatasets.find(
+    (d) => d.id === settings.activeDatasetId,
+  );
+  const activeExists =
+    Boolean(activeDs) &&
+    app.vault.getAbstractFileByPath(activeDs!.path) instanceof TFile;
+  if (!activeExists) {
+    settings.activeDatasetId = config.id;
   }
 
   return { config, path: targetPath, entryCount };

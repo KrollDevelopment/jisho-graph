@@ -12,7 +12,7 @@ import { evaluateKanjiKnowledge } from "../index/graphAnalyzer";
 import { extractKanjiChars, hasKanji } from "../schema/filenameParser";
 
 const JAPANESE_CHAR_RE = /[\u3040-\u30ff\u4e00-\u9fff\u3400-\u4dbf]/;
-const SENTENCE_SPLIT_RE = /(?<=[。！？!?])\s*/;
+const SENTENCE_SEGMENT_RE = /[^。！？!?]+[。！？!?]*|[。！？!?]+/g;
 
 export interface RecognitionParseOptions {
   filename?: string;
@@ -37,7 +37,8 @@ export function extractRecognitionSentences(
     const trimmedLine = rawLine.trim();
     if (!trimmedLine || !JAPANESE_CHAR_RE.test(trimmedLine)) continue;
 
-    for (const part of trimmedLine.split(SENTENCE_SPLIT_RE)) {
+    const parts = trimmedLine.match(SENTENCE_SEGMENT_RE) ?? [trimmedLine];
+    for (const part of parts) {
       const sentence = part.trim();
       if (sentence && JAPANESE_CHAR_RE.test(sentence)) {
         sentences.push(sentence);

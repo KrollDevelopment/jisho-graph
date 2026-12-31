@@ -10,6 +10,7 @@ import {
   getTrackRetrievability,
   isTrackDue,
   parseDueDate,
+  type FsrsScheduler,
 } from "../srs/fsrsEngine";
 
 const MS_PER_DAY = 86_400_000;
@@ -52,12 +53,13 @@ export function scoreSrsTrack(
   track: SrsTrack | undefined,
   settings: SrsSettings,
   now: Date = new Date(),
+  scheduler?: FsrsScheduler,
 ): { score: number; retrievability: number; daysSince: number | null; overdue: boolean } {
   if (!track || track.reps === 0 || track.stability <= 0) {
     return { score: 0, retrievability: 0, daysSince: null, overdue: false };
   }
 
-  const retrievability = clamp01(getTrackRetrievability(track, settings, now));
+  const retrievability = clamp01(getTrackRetrievability(track, settings, now, scheduler));
   const maturity = clamp01(Math.log(1 + track.stability) / Math.log(1 + 30));
   const daysSince = daysSinceIsoDate(track.last, now);
   const recency = daysSince !== null ? Math.exp(-daysSince / 21) : 0.4;
@@ -129,16 +131,23 @@ export function computeNoteHealth(
   lens: HealthLens,
   settings: SrsSettings,
   now: Date = new Date(),
+  scheduler?: FsrsScheduler,
 ): NodeHealthMetrics {
-  const recEval = scoreSrsTrack(note.rec, settings, now);
-  const prodEval = scoreSrsTrack(note.prod, settings, now);
+  const recEval = scoreSrsTrack(note.rec, settings, now, scheduler);
+  const prodEval = scoreSrsTrack(note.prod, settings, now, scheduler);
 
   const hasRec = (note.rec?.reps ?? 0) > 0;
   const hasProd = (note.prod?.reps ?? 0) > 0;
   const hasAnySrs = hasRec || hasProd;
 
   const fallback = fallbackStatusScore(note);
-  const recScore = hasRec ? recEval.score : fallback;
+  const recScore = hasRec
+    ? recEval.score
+    : hasProd
+      ? note.status === "known"
+        ? 0.72
+        : 0.08
+      : fallback;
   const prodScore = hasProd
     ? prodEval.score
     : note.status === "known"

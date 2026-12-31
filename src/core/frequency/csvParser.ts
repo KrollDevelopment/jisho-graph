@@ -4,13 +4,17 @@ export function normalizeJlptLevel(raw: string | undefined): JlptLevel | undefin
   if (!raw) return undefined;
   const upper = raw.trim().toUpperCase();
   if (!upper) return undefined;
-  const match = upper.match(/N?([1-5])\b/);
-  if (match?.[1]) {
-    return `N${match[1]}` as JlptLevel;
-  }
-  const tagMatch = upper.match(/JLPT[_-]?N?([1-5])/);
+  const tagMatch = upper.match(/(?:^|[\s,;|/])JLPT[_-]?N?([1-5])(?=$|[\s,;|/])/);
   if (tagMatch?.[1]) {
     return `N${tagMatch[1]}` as JlptLevel;
+  }
+  const levelMatch = upper.match(/(?:^|[\s,;|/])N([1-5])(?=$|[\s,;|/])/);
+  if (levelMatch?.[1]) {
+    return `N${levelMatch[1]}` as JlptLevel;
+  }
+  const bareDigit = upper.match(/^([1-5])$/);
+  if (bareDigit?.[1]) {
+    return `N${bareDigit[1]}` as JlptLevel;
   }
   return undefined;
 }
