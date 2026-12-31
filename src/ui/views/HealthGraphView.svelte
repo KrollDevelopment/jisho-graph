@@ -320,7 +320,7 @@
         <input
           class="jg-input"
           style="width: 210px;"
-          placeholder="Search word, kana, meaning..."
+          placeholder="Search title, word, kana, romaji, meaning..."
           bind:value={searchQuery}
           onkeydown={(e) => {
             if (e.key === "Enter") jumpToFirstSearchResult();

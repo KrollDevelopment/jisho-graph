@@ -298,6 +298,34 @@ describe("Knowledge Graph Builder, Grouping Providers & Layout Engine", () => {
     });
     expect(byCls.nodes.length).toBe(4);
     expect(byCls.notice).toContain("AI Topic Classifier");
+
+    // 7. Search matches note filename/title (including kana only in filename) and romaji
+    index.upsert(
+      makeNote({
+        relPath: "Vocabulary/Adverbs/naze - なぜ - 何故.md",
+        jp: "何故",
+        kana: "",
+        meaning: "why",
+        status: "learning",
+      }),
+    );
+    const byFilenameKana = buildKnowledgeGraph(index, {
+      grouping: "subject_folders",
+      lens: "overall",
+      srsSettings: DEFAULT_SETTINGS.srs,
+      now: NOW,
+      searchQuery: "なぜ",
+    });
+    expect(byFilenameKana.nodes.map((n) => n.label)).toContain("何故");
+
+    const byFilenameRomaji = buildKnowledgeGraph(index, {
+      grouping: "subject_folders",
+      lens: "overall",
+      srsSettings: DEFAULT_SETTINGS.srs,
+      now: NOW,
+      searchQuery: "naze",
+    });
+    expect(byFilenameRomaji.nodes.map((n) => n.label)).toContain("何故");
   });
 
   it("computes deterministic, finite Constellation and Radial layouts at 500+ node scale", () => {

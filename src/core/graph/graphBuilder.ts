@@ -14,6 +14,7 @@ import type {
 } from "../types";
 import type { VaultIndex } from "../index/vaultIndex";
 import { analyzeCorpusAgainstVault } from "../frequency/corpusMatcher";
+import { normalizeToHiragana } from "../schema/filenameParser";
 import {
   computeMissingNodeHealth,
   computeNoteHealth,
@@ -79,13 +80,27 @@ function matchesSearch(
   label: string,
   kana: string,
   meaning: string,
+  note?: JishoNote,
 ): boolean {
   if (!query) return true;
-  return (
-    label.toLowerCase().includes(query) ||
-    kana.toLowerCase().includes(query) ||
-    meaning.toLowerCase().includes(query)
-  );
+  const queryHira = normalizeToHiragana(query);
+  const fields: string[] = [label, kana, meaning];
+  if (note) {
+    fields.push(
+      note.basename,
+      note.filename,
+      note.romaji,
+      ...note.jp,
+    );
+  }
+
+  for (const field of fields) {
+    if (!field) continue;
+    const lower = field.toLowerCase();
+    if (lower.includes(query)) return true;
+    if (queryHira && normalizeToHiragana(lower).includes(queryHira)) return true;
+  }
+  return false;
 }
 
 function computeNodeWeight(note?: JishoNote, freqRank?: number): number {
@@ -139,7 +154,7 @@ export function buildKnowledgeGraph(
       if (options.noteTypes && note.type && !options.noteTypes.has(note.type)) {
         return false;
       }
-      return matchesSearch(query, note.primaryJp, note.kana, note.meaning);
+      return matchesSearch(query, note.primaryJp, note.kana, note.meaning, note);
     });
 
   const pushNoteNode = (
@@ -187,7 +202,7 @@ export function buildKnowledgeGraph(
         const label = m.note?.primaryJp ?? m.entry.word;
         const kana = m.note?.kana ?? m.entry.kana;
         const meaning = m.note?.meaning || m.entry.meaning;
-        if (!matchesSearch(query, label, kana, meaning)) continue;
+        if (!matchesSearch(query, label, kana, meaning, m.note)) continue;
 
         const band = getFrequencyBand(m.entry.rank);
         const cluster = getOrCreateCluster(clusterMap, band.id, band.label, band.order);
@@ -237,7 +252,7 @@ export function buildKnowledgeGraph(
         const label = m.note?.primaryJp ?? m.entry.word;
         const kana = m.note?.kana ?? m.entry.kana;
         const meaning = m.note?.meaning || m.entry.meaning;
-        if (!matchesSearch(query, label, kana, meaning)) continue;
+        if (!matchesSearch(query, label, kana, meaning, m.note)) continue;
 
         const cluster = getOrCreateCluster(
           clusterMap,
