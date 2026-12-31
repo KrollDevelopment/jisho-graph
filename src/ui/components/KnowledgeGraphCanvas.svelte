@@ -34,6 +34,8 @@
   let viewportHeight = $state(540);
 
   // Camera state (world -> screen: sx = wx * scale + tx)
+  const MIN_SCALE = 0.12;
+  const MAX_SCALE = 6;
   let scale = 1;
   let tx = 0;
   let ty = 0;
@@ -49,6 +51,8 @@
   let activePointers = new Map<number, { x: number; y: number }>();
   let pinchStartDist = 0;
   let pinchStartScale = 1;
+  let prevPinchMidX = 0;
+  let prevPinchMidY = 0;
 
   let hoveredNode = $state<KnowledgeGraphNode | null>(null);
   let hoverScreenX = $state(0);
@@ -573,6 +577,16 @@
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
+  function zoomAt(sx: number, sy: number, factor: number) {
+    const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale * factor));
+    const ratio = nextScale / scale;
+    if (ratio === 1) return;
+    tx = sx - (sx - tx) * ratio;
+    ty = sy - (sy - ty) * ratio;
+    scale = nextScale;
+    scheduleDraw();
+  }
+
   function handlePointerDown(e: PointerEvent) {
     canvasEl?.setPointerCapture(e.pointerId);
     const pos = getCanvasCoords(e);
@@ -580,8 +594,13 @@
 
     if (activePointers.size === 2) {
       const pts = Array.from(activePointers.values());
-      pinchStartDist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y) || 1;
+      pinchStartDist = Math.max(
+        24,
+        Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y),
+      );
       pinchStartScale = scale;
+      prevPinchMidX = (pts[0]!.x + pts[1]!.x) / 2;
+      prevPinchMidY = (pts[0]!.y + pts[1]!.y) / 2;
       isDragging = false;
       return;
     }
@@ -602,10 +621,23 @@
 
     if (activePointers.size === 2) {
       const pts = Array.from(activePointers.values());
-      const dist = Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y) || 1;
+      const dist = Math.max(
+        24,
+        Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y),
+      );
       const midX = (pts[0]!.x + pts[1]!.x) / 2;
       const midY = (pts[0]!.y + pts[1]!.y) / 2;
-      const nextScale = Math.max(0.12, Math.min(6, pinchStartScale * (dist / pinchStartDist)));
+
+      tx += midX - prevPinchMidX;
+      ty += midY - prevPinchMidY;
+      prevPinchMidX = midX;
+      prevPinchMidY = midY;
+
+      const dampedRatio = Math.pow(dist / pinchStartDist, 0.7);
+      const nextScale = Math.max(
+        MIN_SCALE,
+        Math.min(MAX_SCALE, pinchStartScale * dampedRatio),
+      );
       const factor = nextScale / scale;
       tx = midX - (midX - tx) * factor;
       ty = midY - (midY - ty) * factor;
@@ -670,14 +702,25 @@
 
   function handleWheel(e: WheelEvent) {
     e.preventDefault();
+    if (e.deltaY === 0) return;
+
+    // Normalize wheel delta to pixels across mice, trackpads, and pinch-to-zoom gestures
+    let deltaPx = e.deltaY;
+    if (e.deltaMode === 1) {
+      deltaPx *= 16;
+    } else if (e.deltaMode === 2) {
+      deltaPx *= viewportHeight;
+    }
+
+    // Clamp per-event bursts so zoom remains smooth and controllable
+    const clampedDelta = Math.max(-80, Math.min(80, deltaPx));
+
+    // Trackpad pinch gestures fire high-frequency wheel events with ctrlKey=true;
+    // scale smoothly in proportion to delta magnitude instead of a fixed step per event.
+    const sensitivity = e.ctrlKey ? 0.0045 : 0.0015;
+    const zoomFactor = Math.exp(-clampedDelta * sensitivity);
     const pos = getCanvasCoords(e);
-    const zoomFactor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    const nextScale = Math.max(0.12, Math.min(6, scale * zoomFactor));
-    const ratio = nextScale / scale;
-    tx = pos.x - (pos.x - tx) * ratio;
-    ty = pos.y - (pos.y - ty) * ratio;
-    scale = nextScale;
-    scheduleDraw();
+    zoomAt(pos.x, pos.y, zoomFactor);
   }
 
   onMount(() => {
@@ -781,10 +824,7 @@
       type="button"
       class="jg-btn jg-btn-sm"
       title="Zoom in"
-      onclick={() => {
-        scale = Math.min(6, scale * 1.25);
-        scheduleDraw();
-      }}
+      onclick={() => zoomAt(width / 2, viewportHeight / 2, 1.25)}
     >
       +
     </button>
@@ -792,10 +832,7 @@
       type="button"
       class="jg-btn jg-btn-sm"
       title="Zoom out"
-      onclick={() => {
-        scale = Math.max(0.12, scale / 1.25);
-        scheduleDraw();
-      }}
+      onclick={() => zoomAt(width / 2, viewportHeight / 2, 1 / 1.25)}
     >
       −
     </button>
