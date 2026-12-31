@@ -23,21 +23,40 @@
   } from "../../core/graph/layoutEngine";
   import type { BuiltinDatasetKind } from "../../core/frequency/datasetBuilder";
   import { hasKanji } from "../../core/schema/filenameParser";
+  import {
+    ALL_NOTE_TYPES,
+    type HealthGraphViewState,
+  } from "../../core/navigation/viewState";
   import KnowledgeGraphCanvas from "../components/KnowledgeGraphCanvas.svelte";
 
   let {
     bridge,
     initialGrouping = "subject_folders",
+    initialState,
+    onStateChange,
   }: {
     bridge: JishoPluginBridge;
     initialGrouping?: GraphGroupingMode;
+    initialState?: HealthGraphViewState;
+    onStateChange?: (state: HealthGraphViewState) => void;
   } = $props();
 
-  let grouping = $state<GraphGroupingMode>(untrack(() => initialGrouping));
-  let lens = $state<HealthLens>("overall");
-  let layoutMode = $state<GraphLayoutMode>("constellation");
+  const resolvedInitialGrouping = untrack(
+    () => initialState?.grouping ?? initialGrouping,
+  );
+  let grouping = $state<GraphGroupingMode>(resolvedInitialGrouping);
+  let lens = $state<HealthLens>(untrack(() => initialState?.lens ?? "overall"));
+  let layoutMode = $state<GraphLayoutMode>(
+    untrack(
+      () =>
+        initialState?.layoutMode ??
+        (resolvedInitialGrouping === "jlpt" || resolvedInitialGrouping === "frequency"
+          ? "radial"
+          : "constellation"),
+    ),
+  );
   let selectedDatasetId = $state<string>(
-    untrack(() => bridge.getSettings().activeDatasetId),
+    untrack(() => initialState?.datasetId || bridge.getSettings().activeDatasetId),
   );
   let datasetEntries = $state<FrequencyEntry[]>([]);
   let datasetLoadError = $state<string | null>(null);
@@ -45,13 +64,28 @@
   let downloadingKind = $state<BuiltinDatasetKind | null>(null);
   let downloadStatus = $state("");
 
-  let includeMissing = $state(true);
-  let includeWikilinks = $state(true);
-  let includeKanjiLinks = $state(true);
-  let searchQuery = $state("");
-  let debouncedSearchQuery = $state("");
+  let includeMissing = $state<boolean>(
+    untrack(() => initialState?.includeMissing ?? true),
+  );
+  let includeWikilinks = $state<boolean>(
+    untrack(() => initialState?.includeWikilinks ?? true),
+  );
+  let includeKanjiLinks = $state<boolean>(
+    untrack(() => initialState?.includeKanjiLinks ?? true),
+  );
+  let searchQuery = $state<string>(untrack(() => initialState?.searchQuery ?? ""));
+  let debouncedSearchQuery = $state<string>(
+    untrack(() => initialState?.searchQuery ?? ""),
+  );
   let enabledTypes = $state<Set<JishoNoteType>>(
-    new Set(["vocab", "kanji", "radical", "grammar", "phrase", "kana"]),
+    untrack(
+      () =>
+        new Set(
+          initialState?.enabledTypes && initialState.enabledTypes.length > 0
+            ? initialState.enabledTypes
+            : ALL_NOTE_TYPES,
+        ),
+    ),
   );
 
   let selectedNodeId = $state<string | null>(null);
@@ -172,9 +206,34 @@
     enabledTypes = next;
   }
 
+  $effect(() => {
+    onStateChange?.({
+      grouping,
+      lens,
+      layoutMode,
+      ...(needsDataset && selectedDatasetId ? { datasetId: selectedDatasetId } : {}),
+      includeMissing,
+      includeWikilinks,
+      includeKanjiLinks,
+      ...(searchQuery ? { searchQuery } : {}),
+      enabledTypes: ALL_NOTE_TYPES.filter((t) => enabledTypes.has(t)),
+    });
+  });
+
   onMount(() => {
     if (needsDataset) {
-      void handleGroupingChange();
+      const explicitId = initialState?.datasetId;
+      if (explicitId && datasets.some((d) => d.id === explicitId)) {
+        selectedDatasetId = explicitId;
+        void loadSelectedDataset(explicitId);
+      } else {
+        const preservedLayout = initialState?.layoutMode;
+        void handleGroupingChange().then(() => {
+          if (preservedLayout) {
+            layoutMode = preservedLayout;
+          }
+        });
+      }
     }
     return bridge.onIndexChange(() => {
       indexVersion++;

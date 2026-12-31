@@ -1,4 +1,12 @@
-import { Component, MarkdownRenderer, MarkdownView, Notice, Plugin, TFile } from "obsidian";
+import {
+  Component,
+  MarkdownRenderer,
+  MarkdownView,
+  Notice,
+  Plugin,
+  TFile,
+  type WorkspaceLeaf,
+} from "obsidian";
 import {
   DEFAULT_SETTINGS,
   type CardDirection,
@@ -21,6 +29,7 @@ import {
 } from "./core/srs/fsrsEngine";
 import { computeStudyCounts, type StudyMode } from "./core/srs/queueBuilder";
 import { parseFrequencyCsv } from "./core/frequency/csvParser";
+import { serializeStudyFilter } from "./core/navigation/viewState";
 import { VaultScanner } from "./obsidian/vaultScanner";
 import {
   applyBatchLintFixes,
@@ -322,10 +331,20 @@ export default class JishoGraphPlugin extends Plugin {
     this.statusBarEl.setText(`辞書: ${vocab}v · ${kanji}漢 · ${due} due`);
   }
 
-  private async activateView(viewType: string) {
-    const existing = this.app.workspace.getLeavesOfType(viewType);
-    const leaf = existing[0] ?? this.app.workspace.getLeaf(true);
-    await leaf.setViewState({ type: viewType, active: true });
+  private async activateView(
+    viewType: string,
+    state?: Record<string, unknown>,
+  ): Promise<WorkspaceLeaf> {
+    const leaf = this.app.workspace.getLeaf(false);
+    if (leaf.view.getViewType() === viewType && state === undefined) {
+      await this.app.workspace.revealLeaf(leaf);
+      return leaf;
+    }
+    await leaf.setViewState({
+      type: viewType,
+      state: state ?? {},
+      active: true,
+    });
     await this.app.workspace.revealLeaf(leaf);
     return leaf;
   }
@@ -343,17 +362,18 @@ export default class JishoGraphPlugin extends Plugin {
           return;
         }
         const leaf = this.app.workspace.getLeaf(split ? "split" : false);
-        await leaf.openFile(file);
+        await leaf.openFile(file, { active: true });
       },
 
       openStudyView: async (
         initialMode: StudyMode = "mixed",
         filter?: StudyLaunchFilter,
       ) => {
-        const leaf = await this.activateView(VIEW_TYPE_STUDY);
-        if (leaf.view instanceof JishoStudyItemView) {
-          leaf.view.setInitialMode(initialMode, filter);
-        }
+        const serializedFilter = serializeStudyFilter(filter);
+        await this.activateView(VIEW_TYPE_STUDY, {
+          mode: initialMode,
+          ...(serializedFilter ? { filter: serializedFilter } : {}),
+        });
       },
 
       openFrequencyView: async () => {
@@ -361,10 +381,9 @@ export default class JishoGraphPlugin extends Plugin {
       },
 
       openHealthGraphView: async (initialGrouping: GraphGroupingMode = "subject_folders") => {
-        const leaf = await this.activateView(VIEW_TYPE_HEALTH_GRAPH);
-        if (leaf.view instanceof JishoHealthGraphItemView) {
-          leaf.view.setInitialGrouping(initialGrouping);
-        }
+        await this.activateView(VIEW_TYPE_HEALTH_GRAPH, {
+          grouping: initialGrouping,
+        });
       },
 
       openLinterView: async () => {
@@ -372,10 +391,7 @@ export default class JishoGraphPlugin extends Plugin {
       },
 
       openTextAnalyzerView: async (tab: TextAnalyzerTab = "recognition") => {
-        const leaf = await this.activateView(VIEW_TYPE_TEXT_ANALYZER);
-        if (leaf.view instanceof JishoTextAnalyzerItemView) {
-          leaf.view.setInitialTab(tab);
-        }
+        await this.activateView(VIEW_TYPE_TEXT_ANALYZER, { tab });
       },
 
       openPromptModal: (prefill?: PromptModalPrefill) => {

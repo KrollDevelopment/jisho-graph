@@ -1,21 +1,44 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { JishoPluginBridge } from "../context";
   import type { LintCategory, LintIssue, LintSeverity } from "../../core/types";
   import { runVaultLint, type LintReport } from "../../core/linter/lintEngine";
+  import type { LinterViewState } from "../../core/navigation/viewState";
 
-  let { bridge }: { bridge: JishoPluginBridge } = $props();
+  let {
+    bridge,
+    initialState,
+    onStateChange,
+  }: {
+    bridge: JishoPluginBridge;
+    initialState?: LinterViewState;
+    onStateChange?: (state: LinterViewState) => void;
+  } = $props();
 
   let report = $state<LintReport | null>(null);
-  let categoryFilter = $state<"all" | LintCategory>("all");
-  let severityFilter = $state<"all" | LintSeverity>("all");
-  let ruleFilter = $state<string>("all");
-  let fixableOnly = $state(false);
-  let searchQuery = $state("");
+  let categoryFilter = $state<"all" | LintCategory>(
+    untrack(() => initialState?.categoryFilter ?? "all"),
+  );
+  let severityFilter = $state<"all" | LintSeverity>(
+    untrack(() => initialState?.severityFilter ?? "all"),
+  );
+  let ruleFilter = $state<string>(untrack(() => initialState?.ruleFilter ?? "all"));
+  let fixableOnly = $state(untrack(() => Boolean(initialState?.fixableOnly)));
+  let searchQuery = $state(untrack(() => initialState?.searchQuery ?? ""));
   let fixing = $state(false);
   let fixProgress = $state<{ done: number; total: number } | null>(null);
   let confirmBatch = $state(false);
   let visibleLimit = $state(150);
+
+  $effect(() => {
+    onStateChange?.({
+      categoryFilter,
+      severityFilter,
+      ruleFilter,
+      ...(fixableOnly ? { fixableOnly: true } : {}),
+      ...(searchQuery ? { searchQuery } : {}),
+    });
+  });
 
   function refresh() {
     report = runVaultLint(bridge.getIndex(), bridge.getSettings());

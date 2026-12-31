@@ -6,16 +6,24 @@
   import { buildStudyQueue, type StudyMode } from "../../core/srs/queueBuilder";
   import { previewRatings } from "../../core/srs/fsrsEngine";
   import { normalizeToHiragana } from "../../core/schema/filenameParser";
+  import {
+    serializeStudyFilter,
+    type StudyViewState,
+  } from "../../core/navigation/viewState";
 
   let {
     bridge,
     initialMode = "mixed",
     initialFilter,
+    initialIncludeNew = true,
+    onStateChange,
     isViewActive = () => true,
   }: {
     bridge: JishoPluginBridge;
     initialMode?: StudyMode;
     initialFilter?: StudyLaunchFilter;
+    initialIncludeNew?: boolean;
+    onStateChange?: (state: StudyViewState) => void;
     isViewActive?: () => boolean;
   } = $props();
 
@@ -28,7 +36,21 @@
   let includeNotDue = $state<boolean>(
     untrack(() => Boolean(initialFilter?.includeNotDue)),
   );
-  let includeNew = $state(true);
+  let includeNew = $state<boolean>(untrack(() => initialIncludeNew));
+
+  $effect(() => {
+    const filter = serializeStudyFilter({
+      paths: customPaths ?? undefined,
+      label: customFilterLabel || undefined,
+      topicPath: selectedTopicPath || undefined,
+      includeNotDue: includeNotDue || undefined,
+    });
+    onStateChange?.({
+      mode,
+      includeNew,
+      ...(filter ? { filter } : {}),
+    });
+  });
 
   let queue = $state<StudyQueueItem[]>([]);
   let currentIndex = $state(0);

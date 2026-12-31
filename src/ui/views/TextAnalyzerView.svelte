@@ -22,13 +22,23 @@
     resolveDefaultFolder,
     type CreateStudyNoteInput,
   } from "../../obsidian/noteCreator";
+  import type {
+    TextAnalyzerEphemeralState,
+    TextAnalyzerViewState,
+  } from "../../core/navigation/viewState";
 
   let {
     bridge,
     initialTab = "recognition",
+    initialEphemeral,
+    onStateChange,
+    onEphemeralChange,
   }: {
     bridge: JishoPluginBridge;
     initialTab?: TextAnalyzerTab;
+    initialEphemeral?: TextAnalyzerEphemeralState;
+    onStateChange?: (state: TextAnalyzerViewState) => void;
+    onEphemeralChange?: (state: TextAnalyzerEphemeralState) => void;
   } = $props();
 
   let activeTab = $state<TextAnalyzerTab>(untrack(() => initialTab));
@@ -37,8 +47,8 @@
   let indexVersion = $state(0);
 
   // Recognition tab state
-  let recText = $state("");
-  let recSourceLabel = $state("");
+  let recText = $state(untrack(() => initialEphemeral?.recText ?? ""));
+  let recSourceLabel = $state(untrack(() => initialEphemeral?.recSourceLabel ?? ""));
   let recUpdateMode = $state<PassiveUpdateMode>("fsrs_good");
   let recResult = $state<RecognitionAnalysisResult | null>(null);
   let recSelectedPaths = $state<Set<string>>(new Set());
@@ -53,18 +63,46 @@
   let recBatchCreating = $state(false);
 
   // Conversation tab state
-  let convoText = $state("");
-  let convoSourceLabel = $state("");
-  let userSpeakers = $state("User, Me, Chris");
+  let convoText = $state(untrack(() => initialEphemeral?.convoText ?? ""));
+  let convoSourceLabel = $state(untrack(() => initialEphemeral?.convoSourceLabel ?? ""));
+  let userSpeakers = $state(
+    untrack(() => initialEphemeral?.userSpeakers ?? "User, Me, Chris"),
+  );
   let updateMode = $state<PassiveUpdateMode>("fsrs_good");
   let convoResult = $state<ConversationAnalysisResult | null>(null);
   let selectedKeys = $state<Set<string>>(new Set());
   let applying = $state(false);
 
   // Coverage tab state
-  let mediaText = $state("");
-  let mediaFilename = $state("");
+  let mediaText = $state(untrack(() => initialEphemeral?.mediaText ?? ""));
+  let mediaFilename = $state(untrack(() => initialEphemeral?.mediaFilename ?? ""));
   let coverageReport = $state<CoverageReport | null>(null);
+
+  export function applyEphemeralState(next: TextAnalyzerEphemeralState): void {
+    if (next.recText !== undefined) recText = next.recText;
+    if (next.recSourceLabel !== undefined) recSourceLabel = next.recSourceLabel;
+    if (next.convoText !== undefined) convoText = next.convoText;
+    if (next.convoSourceLabel !== undefined) convoSourceLabel = next.convoSourceLabel;
+    if (next.userSpeakers !== undefined) userSpeakers = next.userSpeakers;
+    if (next.mediaText !== undefined) mediaText = next.mediaText;
+    if (next.mediaFilename !== undefined) mediaFilename = next.mediaFilename;
+  }
+
+  $effect(() => {
+    onStateChange?.({ tab: activeTab });
+  });
+
+  $effect(() => {
+    onEphemeralChange?.({
+      ...(recText ? { recText } : {}),
+      ...(recSourceLabel ? { recSourceLabel } : {}),
+      ...(convoText ? { convoText } : {}),
+      ...(convoSourceLabel ? { convoSourceLabel } : {}),
+      ...(userSpeakers ? { userSpeakers } : {}),
+      ...(mediaText ? { mediaText } : {}),
+      ...(mediaFilename ? { mediaFilename } : {}),
+    });
+  });
 
   onMount(() => {
     void bridge.isDictionaryInstalled().then((installed) => {
