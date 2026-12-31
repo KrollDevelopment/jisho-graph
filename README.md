@@ -14,7 +14,7 @@ A local-first, graph-aware **Obsidian** plugin for studying Japanese directly in
 4. **Interactive Knowledge Health Map, Visual Vocabulary Lists & Frequency Grids**:
    - **Knowledge Health Map** (HiDPI HTML5 Canvas constellation & radial orbital visualizer): well-learned and recently refreshed notes glow brightly via FSRS retrievability, stability, and refresh recency while fading, overdue, unlearned, and missing notes appear dim.
    - Switch between **Subject Matter** groupings (**Folders** default, **Topic / MOC Notes**, **Tags**, plus stubbed hooks for future **AI Embeddings** & **AI Topic Classifier**), **JLPT Level (`N5`–`N1`)**, and **Frequency Lists**, with click-to-inspect FSRS details and **Study Cluster** launch.
-   - One-click online dataset downloads in Settings or the Health Map for **JLPT N5–N1 Complete** (`jamsinclair/open-anki-jlpt-decks`) and **OpenSubtitles Japanese Top 5,000** (`hermitdave/FrequencyWords`), plus multi-dataset management for `netflix_frequency.csv` and custom CSVs.
+   - One-click online dataset downloads in Settings or the Health Map for **JLPT N5–N1 Complete** (`jamsinclair/open-anki-jlpt-decks`) and **OpenSubtitles Japanese Top 5,000** (`hermitdave/FrequencyWords`), plus multi-dataset management for bring-your-own CSVs (such as `netflix_frequency.csv`).
    - Live embeddable ` ```jisho-health``` ` mini constellation and ` ```jisho-grid``` ` frequency grid Markdown codeblocks, Free-Win highlighting, and High-Leverage Kanji ranking.
 5. **Japanese NLP, Recognition & Conversation Review Updaters, Difficulty Scorer & LLM Prompts**:
    - Offline morphological lemmatization via **Kuromoji IPADIC** (with `Intl.Segmenter` fallback).
@@ -35,10 +35,10 @@ pnpm build
 
 Production builds output `main.js`, `styles.css`, and `manifest.json` to `dist/`.
 
-To auto-deploy dev builds into your Obsidian Testing vault on save, create `.env` from `.env.example`:
+To auto-deploy dev builds into an Obsidian testing vault on save, create `.env` from `.env.example`:
 
 ```bash
-OBSIDIAN_PLUGIN_DIR=/Users/chriskroll/Obsidian/Testing/.obsidian/plugins/jisho-graph
+OBSIDIAN_PLUGIN_DIR=/path/to/YourVault/.obsidian/plugins/jisho-graph
 pnpm dev
 ```
 
@@ -51,9 +51,21 @@ Embed an interactive **Knowledge Health Map** constellation inside any Obsidian 
 grouping: jlpt
 lens: overall
 layout: radial
+dataset: jlpt-all
 height: 360
+missing: true
+edges: true
 ```
 ````
+
+Supported `jisho-health` options:
+- `grouping` (or `group`): `folders` (default), `topics`, `tags`, `jlpt`, `frequency` (or `freq`), `ai_embeddings`, `ai_classifier`
+- `lens`: `overall` (default), `rec`, `prod`, `gap`
+- `layout`: `constellation` or `radial` (defaults to `radial` for `jlpt`/`frequency`, `constellation` otherwise)
+- `dataset`: dataset ID (optional; auto-selects a JLPT-capable dataset for `grouping: jlpt`)
+- `height`: `180`–`900` pixels (default `360`)
+- `missing`: `true` / `false` (default `true`)
+- `edges`: `true` / `false` (default `true`)
 
 Embed an interactive **Frequency Grid** inside any Obsidian note:
 
@@ -65,3 +77,10 @@ cols: 40
 limit: 1000
 ```
 ````
+
+## Data Sources & Attribution
+
+Optional third-party datasets and dictionaries downloaded on demand inside Obsidian:
+- **Kuromoji IPADIC** (`@patdx/kuromoji` / `kuromoji@0.1.2`): Offline Japanese morphological lemmatization dictionary.
+- **JLPT N5–N1 Vocabulary**: [jamsinclair/open-anki-jlpt-decks](https://github.com/jamsinclair/open-anki-jlpt-decks).
+- **OpenSubtitles Japanese Top 5,000**: [hermitdave/FrequencyWords](https://github.com/hermitdave/FrequencyWords) (CC BY-SA 4.0).
