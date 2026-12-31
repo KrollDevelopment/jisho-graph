@@ -1,7 +1,10 @@
 import { Notice, PluginSettingTab, Setting, type App } from "obsidian";
 import type JishoGraphPlugin from "./main";
 import { LLM_PRESETS, fetchAvailableModels } from "./obsidian/llmClient";
-import { BUILTIN_REMOTE_DATASETS } from "./core/frequency/datasetBuilder";
+import {
+  BUILTIN_REMOTE_DATASETS,
+  nextCustomDatasetId,
+} from "./core/frequency/datasetBuilder";
 
 export class JishoGraphSettingTab extends PluginSettingTab {
   plugin: JishoGraphPlugin;
@@ -248,13 +251,15 @@ export class JishoGraphSettingTab extends PluginSettingTab {
       )
       .addButton((btn) =>
         btn.setButtonText("+ Add Custom Dataset").onClick(async () => {
-          const nextNum = this.plugin.settings.frequencyDatasets.length + 1;
+          const { id, num } = nextCustomDatasetId(
+            this.plugin.settings.frequencyDatasets,
+          );
           const root = this.plugin.settings.japaneseRoot.replace(/\/+$/, "");
           const prefix = root ? `${root}/Datasets` : "Datasets";
           this.plugin.settings.frequencyDatasets.push({
-            id: `custom-${nextNum}`,
-            name: `Custom List ${nextNum}`,
-            path: `${prefix}/custom_${nextNum}.csv`,
+            id,
+            name: `Custom List ${num}`,
+            path: `${prefix}/custom_${num}.csv`,
             rankCol: "rank",
             wordCol: "word",
             kanaCol: "kana",

@@ -191,6 +191,26 @@ export function convertFrequencyWordListToCsv(
   return { csvText: `${outRows.join("\n")}\n`, count: rank };
 }
 
+export function findPreferredJlptDataset(
+  datasets: readonly FrequencyDatasetConfig[],
+): FrequencyDatasetConfig | undefined {
+  return (
+    datasets.find((d) => d.id === "jlpt-all") ??
+    datasets.find((d) => Boolean(d.jlptCol))
+  );
+}
+
+export function nextCustomDatasetId(
+  datasets: readonly Pick<FrequencyDatasetConfig, "id">[],
+): { id: string; num: number } {
+  const existing = new Set(datasets.map((d) => d.id));
+  let num = 1;
+  while (existing.has(`custom-${num}`)) {
+    num++;
+  }
+  return { id: `custom-${num}`, num };
+}
+
 export function buildDatasetConfigForBuiltin(
   kind: BuiltinDatasetKind,
   vaultRelativePath: string,

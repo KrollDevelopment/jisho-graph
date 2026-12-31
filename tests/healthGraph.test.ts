@@ -19,9 +19,12 @@ import {
   parseFrequencyCsv,
 } from "../src/core/frequency/csvParser";
 import {
+  buildDatasetConfigForBuiltin,
   convertFrequencyWordListToCsv,
+  findPreferredJlptDataset,
   mergeEnrichmentEntries,
   mergeOpenAnkiJlptCsvs,
+  nextCustomDatasetId,
 } from "../src/core/frequency/datasetBuilder";
 
 const NOW = new Date(2026, 11, 30, 12, 0, 0);
@@ -529,6 +532,40 @@ edges: false
       height: 500,
       includeMissing: false,
       includeEdges: false,
+    });
+  });
+
+  it("prefers jlpt-all over earlier datasets that also declare jlptCol", () => {
+    const openSub = buildDatasetConfigForBuiltin(
+      "opensubtitles-5k",
+      "Japanese/Datasets/opensubtitles_ja_5k.csv",
+    );
+    const jlptAll = buildDatasetConfigForBuiltin(
+      "jlpt-all",
+      "Japanese/Datasets/jlpt_n5_n1.csv",
+    );
+
+    expect(findPreferredJlptDataset([openSub, jlptAll])?.id).toBe("jlpt-all");
+    expect(findPreferredJlptDataset([openSub])?.id).toBe("opensubtitles-5k");
+    expect(findPreferredJlptDataset(DEFAULT_SETTINGS.frequencyDatasets)).toBeUndefined();
+  });
+
+  it("generates collision-free custom dataset IDs after deletions", () => {
+    expect(nextCustomDatasetId([{ id: "netflix-1k" }])).toEqual({
+      id: "custom-1",
+      num: 1,
+    });
+    expect(
+      nextCustomDatasetId([{ id: "netflix-1k" }, { id: "custom-1" }, { id: "custom-3" }]),
+    ).toEqual({
+      id: "custom-2",
+      num: 2,
+    });
+    expect(
+      nextCustomDatasetId([{ id: "custom-1" }, { id: "custom-2" }, { id: "custom-3" }]),
+    ).toEqual({
+      id: "custom-4",
+      num: 4,
     });
   });
 });

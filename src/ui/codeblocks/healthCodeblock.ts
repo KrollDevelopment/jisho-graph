@@ -11,6 +11,7 @@ import {
   type HealthBlockOptions,
 } from "../../core/graph/healthBlockOptions";
 import { computeKnowledgeGraphLayout } from "../../core/graph/layoutEngine";
+import { findPreferredJlptDataset } from "../../core/frequency/datasetBuilder";
 import { hasKanji } from "../../core/schema/filenameParser";
 import KnowledgeGraphCanvas from "../components/KnowledgeGraphCanvas.svelte";
 
@@ -71,9 +72,7 @@ class JishoHealthRenderChild extends MarkdownRenderChild {
       const settings = this.bridge.getSettings();
       let datasetId = this.options.dataset;
       if (!datasetId && this.options.grouping === "jlpt") {
-        datasetId =
-          settings.frequencyDatasets.find((d) => d.id === "jlpt-all" || Boolean(d.jlptCol))
-            ?.id;
+        datasetId = findPreferredJlptDataset(settings.frequencyDatasets)?.id;
       }
       if (datasetId || this.options.grouping === "frequency") {
         const loaded = await this.bridge.loadFrequencyDataset(datasetId);
