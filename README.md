@@ -22,6 +22,7 @@ A local-first, graph-aware **Obsidian** plugin for studying Japanese directly in
    - **Conversation Parser**: Speaker-aware parsing (`User` → `prod`, `AI`/Partner → `rec`) with automatic `Advice and Corrections` flagging and one-click SRS updates.
    - **Media / Text Comprehensibility Analyzer**: Paste text or load `.srt` / `.ass` / `.txt` subtitle files to compute running word %, unique lemma %, kanji %, **"+N words to reach 95%"**, and an inline color-coded annotated reader.
    - **Prompt Generator**: Copy-to-clipboard + direct local **oMLX (`http://localhost:8000/v1`)** / Ollama / LM Studio OpenAI-compatible support for Conversation Practice, Graph-Grounded `nihongo_connecto`, and i+1 Graded Stories.
+6. **Native Obsidian Back & Forward Navigation**: All plugin views participate in Obsidian's per-leaf Back/Forward history stack, preserving view filters, study decks, scroll positions, and Text Analyzer drafts when jumping between views and notes.
 
 ## Development
 

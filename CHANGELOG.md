@@ -11,6 +11,7 @@ All notable changes to Jisho Graph will be documented in this file.
 - **Built-in Dataset Downloads & Active Dataset Selector**: One-click vault downloads for **JLPT N5–N1 Complete** and **OpenSubtitles Japanese Top 5,000**, plus multi-dataset management in Settings.
 - **Cluster & On-Demand Node Study Launch**: Launch filtered FSRS study sessions directly from Knowledge Health Map clusters or individual nodes.
 - **Type-Based Default Note Folders**: Newly created notes default to their type/subtype category folder rather than `Vocabulary/To Learn` (tracking learning state via `jg_status: to_learn`).
+- **Native Back & Forward Navigation**: All Jisho Graph views integrate with Obsidian's per-leaf Back/Forward navigation history, restoring active filters, study deck parameters, scroll position, and Text Analyzer drafts across view and note transitions.
 
 ### Changed
 - Production and dev bundles now output `main.js`, `styles.css`, and `manifest.json` to `dist/`.
@@ -23,6 +24,9 @@ All notable changes to Jisho Graph will be documented in this file.
 - Strict `normalizeJlptLevel` parsing to avoid false positives on unrelated numbers or multi-tag strings.
 - Removed lookbehind regex in Recognition sentence splitting for broader mobile WebView compatibility.
 - Accurate Recall Gap (`gap` lens) summary labels/colors, async dataset load race guard, `radical`/`kana` type filter toggles, and topic-filter clearing in Study View.
+- Health Map initial camera fitting now waits for real container width measurements, Enter-to-jump reliably focuses the first search match, JLPT auto-selection prioritizes `jlpt-all` over other datasets declaring a `jlpt` column, and custom dataset IDs avoid collisions after deletions.
+- Back/Forward scroll restoration now targets each view's `.jg-root` scroll container, and Text Analyzer ephemeral draft restoration resets cleared fields cleanly across transitions.
+- Batch vault mutations (`createNotesBatch`, `applyConversationUpdates`, and lint fixes) now always rescan the vault index and flush completed revlog entries even if an error occurs mid-batch.
 
 ## [0.1.0]
 
