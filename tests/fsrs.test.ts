@@ -165,6 +165,17 @@ describe("Dual-direction FSRS engine & study queue", () => {
     for (let i = 1; i < mixedQueue.length; i++) {
       expect(mixedQueue[i]!.note.path).not.toBe(mixedQueue[i - 1]!.note.path);
     }
+
+    // On-demand single-note review (includeNotDue: true) surfaces already-studied non-due tracks
+    const cramQueue = buildStudyQueue(
+      [noteA],
+      DEFAULT_SETTINGS.srs,
+      { mode: "rec_only", includeNew: false, includeNotDue: true },
+      fixedNow,
+    );
+    expect(cramQueue).toHaveLength(1);
+    expect(cramQueue[0]!.note.path).toBe(noteA.path);
+    expect(cramQueue[0]!.isOverdue).toBe(false);
   });
 
   it("computes streak and 30d retention from revlog JSONL", () => {

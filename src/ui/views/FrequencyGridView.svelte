@@ -8,18 +8,40 @@
   } from "../../core/frequency/corpusMatcher";
   import MasteryGrid from "../components/MasteryGrid.svelte";
   import { hasKanji } from "../../core/schema/filenameParser";
+  import type { FrequencyViewState } from "../../core/navigation/viewState";
 
-  let { bridge }: { bridge: JishoPluginBridge } = $props();
+  let {
+    bridge,
+    initialState,
+    onStateChange,
+  }: {
+    bridge: JishoPluginBridge;
+    initialState?: FrequencyViewState;
+    onStateChange?: (state: FrequencyViewState) => void;
+  } = $props();
 
-  let selectedDatasetId = $state(untrack(() => bridge.getSettings().activeDatasetId));
+  let selectedDatasetId = $state(
+    untrack(() => initialState?.datasetId || bridge.getSettings().activeDatasetId),
+  );
   let entries = $state<FrequencyEntry[]>([]);
   let loadError = $state<string | null>(null);
   let loading = $state(true);
-  let colorMode = $state<GridColorMode>("mastery");
-  let missingSearch = $state("");
-  let freeWinsOnly = $state(false);
+  let colorMode = $state<GridColorMode>(
+    untrack(() => initialState?.colorMode ?? "mastery"),
+  );
+  let missingSearch = $state(untrack(() => initialState?.missingSearch ?? ""));
+  let freeWinsOnly = $state(untrack(() => Boolean(initialState?.freeWinsOnly)));
   let version = $state(0);
   let missingLimit = $state(75);
+
+  $effect(() => {
+    onStateChange?.({
+      ...(selectedDatasetId ? { datasetId: selectedDatasetId } : {}),
+      colorMode,
+      ...(missingSearch ? { missingSearch } : {}),
+      ...(freeWinsOnly ? { freeWinsOnly: true } : {}),
+    });
+  });
 
   const datasets = $derived(bridge.getSettings().frequencyDatasets);
 

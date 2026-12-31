@@ -1,25 +1,56 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { toHiragana } from "wanakana";
-  import type { JishoPluginBridge } from "../context";
+  import type { JishoPluginBridge, StudyLaunchFilter } from "../context";
   import type { SrsRatingName, StudyQueueItem } from "../../core/types";
   import { buildStudyQueue, type StudyMode } from "../../core/srs/queueBuilder";
   import { previewRatings } from "../../core/srs/fsrsEngine";
   import { normalizeToHiragana } from "../../core/schema/filenameParser";
+  import {
+    serializeStudyFilter,
+    type StudyViewState,
+  } from "../../core/navigation/viewState";
 
   let {
     bridge,
     initialMode = "mixed",
+    initialFilter,
+    initialIncludeNew = true,
+    onStateChange,
     isViewActive = () => true,
   }: {
     bridge: JishoPluginBridge;
     initialMode?: StudyMode;
+    initialFilter?: StudyLaunchFilter;
+    initialIncludeNew?: boolean;
+    onStateChange?: (state: StudyViewState) => void;
     isViewActive?: () => boolean;
   } = $props();
 
   let mode = $state<StudyMode>(untrack(() => initialMode));
-  let selectedTopicPath = $state<string>("");
-  let includeNew = $state(true);
+  let selectedTopicPath = $state<string>(untrack(() => initialFilter?.topicPath ?? ""));
+  let customPaths = $state<Set<string> | null>(
+    untrack(() => (initialFilter?.paths ? new Set(initialFilter.paths) : null)),
+  );
+  let customFilterLabel = $state<string>(untrack(() => initialFilter?.label ?? ""));
+  let includeNotDue = $state<boolean>(
+    untrack(() => Boolean(initialFilter?.includeNotDue)),
+  );
+  let includeNew = $state<boolean>(untrack(() => initialIncludeNew));
+
+  $effect(() => {
+    const filter = serializeStudyFilter({
+      paths: customPaths ?? undefined,
+      label: customFilterLabel || undefined,
+      topicPath: selectedTopicPath || undefined,
+      includeNotDue: includeNotDue || undefined,
+    });
+    onStateChange?.({
+      mode,
+      includeNew,
+      ...(filter ? { filter } : {}),
+    });
+  });
 
   let queue = $state<StudyQueueItem[]>([]);
   let currentIndex = $state(0);
@@ -72,13 +103,16 @@
 
   function rebuildQueue() {
     const notes = bridge.getIndex().getStudyNotes();
-    const linkedPaths = selectedTopicPath
-      ? bridge.getConnectedPaths(selectedTopicPath)
-      : undefined;
+    const linkedPaths = customPaths
+      ? customPaths
+      : selectedTopicPath
+        ? bridge.getConnectedPaths(selectedTopicPath)
+        : undefined;
 
     queue = buildStudyQueue(notes, settings.srs, {
       mode,
       includeNew,
+      includeNotDue,
       linkedPaths,
     });
     currentIndex = 0;
@@ -87,6 +121,14 @@
     showHint = false;
     typedAnswer = "";
     cardStartTime = Date.now();
+  }
+
+  function clearCustomFilter() {
+    customPaths = null;
+    customFilterLabel = "";
+    selectedTopicPath = "";
+    includeNotDue = false;
+    rebuildQueue();
   }
 
   onMount(() => {
@@ -237,13 +279,33 @@
             class="jg-select"
             aria-label="Topic Filter"
             bind:value={selectedTopicPath}
-            onchange={rebuildQueue}
+            onchange={() => {
+              customPaths = null;
+              customFilterLabel = "";
+              includeNotDue = false;
+              rebuildQueue();
+            }}
           >
             <option value="">All Topics</option>
             {#each topics as t (t.path)}
               <option value={t.path}>{t.title} ({t.linkedStudyCount})</option>
             {/each}
           </select>
+
+          {#if customPaths}
+            <span class="jg-pill jg-pill-info">
+              Cluster: {customFilterLabel || `${customPaths.size} notes`}
+              <button
+                type="button"
+                class="jg-link"
+                style="margin-left: 4px; color: inherit; font-weight: 700;"
+                title="Clear cluster filter"
+                onclick={clearCustomFilter}
+              >
+                ×
+              </button>
+            </span>
+          {/if}
 
           <label class="jg-row jg-muted" style="gap: 4px; cursor: pointer;">
             <input type="checkbox" bind:checked={includeNew} onchange={rebuildQueue} />

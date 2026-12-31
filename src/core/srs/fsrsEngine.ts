@@ -50,6 +50,8 @@ export interface ReviewOutcome {
   nextInterval: number;
 }
 
+export type FsrsScheduler = ReturnType<typeof createScheduler>;
+
 export function createScheduler(settings: SrsSettings) {
   const params = generatorParameters({
     request_retention: clampRetention(settings.desiredRetention),
@@ -268,9 +270,10 @@ export function getTrackRetrievability(
   track: SrsTrack | undefined,
   settings: SrsSettings,
   now: Date = new Date(),
+  scheduler?: FsrsScheduler,
 ): number {
   if (!track || track.reps === 0 || track.stability <= 0) return 0;
-  const scheduler = createScheduler(settings);
+  const sched = scheduler ?? createScheduler(settings);
   const card = trackToFsrsCard(track, now);
-  return scheduler.get_retrievability(card, now, false);
+  return sched.get_retrievability(card, now, false);
 }

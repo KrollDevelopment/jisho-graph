@@ -4,6 +4,7 @@ import {
   extractKanjiReadings,
   formatConventionFilename,
   parseNoteFilename,
+  resolveDefaultFolder,
 } from "../src/core/schema/filenameParser";
 import {
   buildIdentityFrontmatterPatch,
@@ -163,5 +164,23 @@ describe("filenameParser & jg_* frontmatter schema", () => {
       lastResult: "good",
     });
     expect(learningSerialized.jg_rec_step).toBe(1);
+  });
+
+  it("routes new notes to type/subtype category folders instead of Vocabulary/To Learn", () => {
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "noun")).toBe("Vocabulary/Nouns");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "verb")).toBe("Vocabulary/Verbs");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "godan-verb")).toBe("Vocabulary/Verbs");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "ichidan-verb")).toBe("Vocabulary/Verbs");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "suru-verb")).toBe("Vocabulary/Verbs");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "i-adjective")).toBe("Vocabulary/Adjectives");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "na-adjective")).toBe("Vocabulary/Adjectives");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "adverb")).toBe("Vocabulary/Adverbs");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "particle")).toBe("Vocabulary/Particles");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "vocab", "loanword")).toBe("Vocabulary/Appropriations");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "kanji")).toBe("Vocabulary/Kanji");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "radical")).toBe("Vocabulary/Kanji/Radicals");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "phrase")).toBe("Vocabulary/Essential Phrases");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "grammar")).toBe("Grammar");
+    expect(resolveDefaultFolder(DEFAULT_SETTINGS, "kana")).toBe("Kana");
   });
 });

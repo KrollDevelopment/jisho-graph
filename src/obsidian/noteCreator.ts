@@ -3,7 +3,10 @@ import type { JishoNoteType, JishoPluginSettings, JishoStatus } from "../core/ty
 import {
   formatConventionFilename,
   kanaToRomajiSafe,
+  resolveDefaultFolder,
 } from "../core/schema/filenameParser";
+
+export { resolveDefaultFolder };
 
 export interface CreateStudyNoteInput {
   type: JishoNoteType;
@@ -33,11 +36,11 @@ async function ensureFolderExists(app: App, folderPath: string): Promise<void> {
   }
 }
 
-export async function createStudyNote(
+export async function createStudyNoteWithStatus(
   app: App,
   settings: JishoPluginSettings,
   input: CreateStudyNoteInput,
-): Promise<TFile> {
+): Promise<{ file: TFile; created: boolean }> {
   const root = settings.japaneseRoot.replace(/\/+$/, "");
   const sub = input.folder.replace(/^\/+|\/+$/g, "");
   const targetFolder = [root, sub].filter(Boolean).join("/");
@@ -55,7 +58,7 @@ export async function createStudyNote(
   const fullPath = targetFolder ? `${targetFolder}/${filename}` : filename;
   const existing = app.vault.getAbstractFileByPath(fullPath);
   if (existing instanceof TFile) {
-    return existing;
+    return { file: existing, created: false };
   }
 
   if (targetFolder) {
@@ -92,28 +95,15 @@ export async function createStudyNote(
   }
 
   const content = `${yamlBlock}${bodyLines.join("\n")}\n`;
-  return app.vault.create(fullPath, content);
+  const file = await app.vault.create(fullPath, content);
+  return { file, created: true };
 }
 
-/**
- * Pick a sensible default subfolder for a given note type / subtype based on settings.
- */
-export function resolveDefaultFolder(
+export async function createStudyNote(
+  app: App,
   settings: JishoPluginSettings,
-  type: JishoNoteType,
-  subtype?: string,
-  toLearn = false,
-): string {
-  if (toLearn) {
-    const toLearnMapping = settings.folderMappings.find((m) => m.defaultStatus === "to_learn");
-    if (toLearnMapping) return toLearnMapping.folder;
-  }
-  if (subtype) {
-    const exact = settings.folderMappings.find(
-      (m) => m.type === type && m.subtype === subtype,
-    );
-    if (exact) return exact.folder;
-  }
-  const byType = settings.folderMappings.find((m) => m.type === type);
-  return byType?.folder ?? "Vocabulary/Nouns";
+  input: CreateStudyNoteInput,
+): Promise<TFile> {
+  const { file } = await createStudyNoteWithStatus(app, settings, input);
+  return file;
 }

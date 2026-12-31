@@ -126,11 +126,17 @@
         <strong>Quick Workbenches</strong>
       </div>
       <div class="jg-col">
+        <button class="jg-btn jg-btn-primary" onclick={() => bridge.openHealthGraphView("subject_folders")}>
+          Knowledge Health Map (Folders / Topics / JLPT / Frequency)
+        </button>
         <button class="jg-btn" onclick={() => bridge.openFrequencyView()}>
           Visual Frequency Grid (Netflix / Custom CSV)
         </button>
         <button class="jg-btn" onclick={() => bridge.openLinterView()}>
           Vault Linter & Frontmatter Repair ({summary.withJgFm}/{summary.total} initialized)
+        </button>
+        <button class="jg-btn" onclick={() => bridge.openTextAnalyzerView("recognition")}>
+          Recognition Parser (Videos / Articles / Books)
         </button>
         <button class="jg-btn" onclick={() => bridge.openTextAnalyzerView("conversation")}>
           Conversation Parser (Auto-Update Review Dates)

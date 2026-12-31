@@ -16,6 +16,6 @@ export default tseslint.config(
     },
   },
   {
-    ignores: ["node_modules/**", "main.js", "styles.css", "**/*.svelte"],
+    ignores: ["node_modules/**", "dist/**", "main.js", "styles.css", "**/*.svelte"],
   },
 );

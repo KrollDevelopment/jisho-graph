@@ -18,6 +18,8 @@ export interface StudyDeckFilter {
   linkedPaths?: Set<string>;
   maxFreqRank?: number;
   includeNew?: boolean;
+  /** Allow studying already-reviewed cards that are not yet due (e.g., on-demand single-note review) */
+  includeNotDue?: boolean;
   dailyNewLimit?: number;
   dailyReviewLimit?: number;
 }
@@ -180,6 +182,15 @@ export function buildStudyQueue(
           isOverdue: true,
           dueDate: track.due,
           priority: 10_000 + overdueDays * 10,
+        });
+      } else if (filter.includeNotDue) {
+        dueItems.push({
+          note,
+          direction,
+          isNew: false,
+          isOverdue: false,
+          dueDate: track.due,
+          priority: 5_000,
         });
       }
     }

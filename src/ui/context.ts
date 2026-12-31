@@ -2,6 +2,7 @@ import type {
   CardDirection,
   FrequencyDatasetConfig,
   FrequencyEntry,
+  GraphGroupingMode,
   JishoNote,
   JishoNoteType,
   JishoPluginSettings,
@@ -16,8 +17,20 @@ import type { PassiveUpdateMode } from "../core/srs/fsrsEngine";
 import type { JapaneseTokenizer } from "../core/nlp/tokenizer";
 import type { BatchFixResult } from "../obsidian/frontmatterWriter";
 import type { CreateStudyNoteInput } from "../obsidian/noteCreator";
+import type { BuiltinDatasetKind } from "../core/frequency/datasetBuilder";
+import type { DatasetDownloadResult } from "../obsidian/datasetDownloader";
+import type {
+  GridColorMode,
+  StudyLaunchFilter,
+  TextAnalyzerTab,
+} from "../core/navigation/viewState";
 
-export type GridColorMode = "presence" | "mastery" | "prod_gap";
+export type { GridColorMode, StudyLaunchFilter, TextAnalyzerTab };
+
+export interface BatchCreateNotesResult {
+  createdPaths: string[];
+  skippedCount: number;
+}
 
 export interface QuickCreatePrefill {
   type?: JishoNoteType;
@@ -49,6 +62,13 @@ export interface ConversationUpdateItem {
   mode: PassiveUpdateMode;
 }
 
+export interface BatchConversationUpdateResult {
+  updatedCount: number;
+  updatedTracks: Array<{ path: string; direction: CardDirection }>;
+  failed: number;
+  errors: string[];
+}
+
 export interface JishoPluginBridge {
   getSettings(): JishoPluginSettings;
   getIndex(): VaultIndex;
@@ -56,10 +76,11 @@ export interface JishoPluginBridge {
 
   // Navigation & Views
   openNote(path: string, split?: boolean): Promise<void>;
-  openStudyView(initialMode?: StudyMode): Promise<void>;
+  openStudyView(initialMode?: StudyMode, filter?: StudyLaunchFilter): Promise<void>;
   openFrequencyView(): Promise<void>;
+  openHealthGraphView(initialGrouping?: GraphGroupingMode): Promise<void>;
   openLinterView(): Promise<void>;
-  openTextAnalyzerView(tab?: "conversation" | "coverage"): Promise<void>;
+  openTextAnalyzerView(tab?: TextAnalyzerTab): Promise<void>;
   openPromptModal(prefill?: PromptModalPrefill): void;
   openQuickCreateModal(prefill?: QuickCreatePrefill): void;
   openSettingsTab(): void;
@@ -95,15 +116,23 @@ export interface JishoPluginBridge {
     error?: string;
   }>;
   getFrequencyRankMap(): Promise<Map<string, number>>;
+  getFrequencyEntryMap(): Promise<Map<string, FrequencyEntry>>;
+  downloadBuiltinDataset(
+    kind: BuiltinDatasetKind,
+    onProgress?: (status: string) => void,
+  ): Promise<DatasetDownloadResult>;
 
   // Note creation
   createNote(input: CreateStudyNoteInput): Promise<string>;
+  createNotesBatch(inputs: CreateStudyNoteInput[]): Promise<BatchCreateNotesResult>;
 
   // NLP & Conversation / Coverage
   getActiveNoteText(): Promise<{ path: string; text: string } | null>;
   getTokenizer(): Promise<JapaneseTokenizer>;
   isDictionaryInstalled(): Promise<boolean>;
-  applyConversationUpdates(items: ConversationUpdateItem[]): Promise<number>;
+  applyConversationUpdates(
+    items: ConversationUpdateItem[],
+  ): Promise<BatchConversationUpdateResult>;
 
   // Prompt templates & Local LLM (oMLX / OpenAI-compatible)
   loadCustomPromptTemplate(templateId: string): Promise<string | null>;
